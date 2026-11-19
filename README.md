@@ -1,36 +1,107 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# TrailStory
 
-## Getting Started
+**Rebuild your travel journeys from your photos.** Drop a batch of photos and TrailStory reads their GPS, capture time, elevation and camera metadata in the browser. It then places them on an interactive 3D globe, joins them in time order, groups them by day and replays the trip. Photos without GPS get an estimated location based on the geotagged photos taken around the same time, and every estimate is clearly marked.
 
-First, run the development server:
+There is no backend and no account. Photos never leave the browser.
+
+- **Design doc:** [TrailStory — Design Doc](https://app.notion.com/p/41bf71459f2281c4b9d1cb7bd9f8040f) (Notion, private)
+- **Stack:** Next.js 15 (App Router) · TypeScript · Tailwind CSS 4 · MapLibre GL JS 5 · exifr · IndexedDB (idb-keyval)
+- **No API keys:** the basemap comes from [OpenFreeMap](https://openfreemap.org) and elevation from the public [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) dataset. Neither needs an account, a token or AWS credentials.
+
+## Features
+
+- **Batch drag-and-drop** anywhere on the page, or a file picker. Dropping onto an open journey of your own adds the photos to it.
+- **Metadata extraction:** GPS (with altitude and its sign), `DateTimeOriginal`, make/model/lens and exposure (ƒ, shutter, ISO, focal length).
+- **Formats:**
+  - **JPEG / PNG:** full support.
+  - **HEIC:** metadata in every browser. The image shows natively in Safari; other browsers fall back to the embedded JPEG thumbnail.
+  - **Canon CR2 RAW:** metadata, plus the full-size embedded JPEG preview, read with a small TIFF IFD0 reader.
+- **3D globe** (MapLibre `globe` projection) with an atmosphere glow and starfield, 3D terrain (Terrarium-encoded DEM, 1.45× exaggeration) and hillshading on the OpenFreeMap *dark* style.
+- **Map views and styles:** the **Map** button in the header switches between the **3D globe** and a **flat** top-down map (Mercator, no terrain or tilt), and between four basemaps: *Dark*, *Light* (OpenFreeMap positron), *Outdoors* (OpenFreeMap liberty) and *Satellite* ([EOX Sentinel-2 cloudless 2020](https://s2maps.eu), CC BY-NC-SA 4.0, which means non-commercial use only). The choice is remembered in the browser.
+- **Photo-thumbnail markers.** Amber solid ring = GPS. Violet dashed ring with a ≈ badge = inferred.
+- **Chronological route line.** It is solid between GPS points and dashed wherever a segment touches an inferred location.
+- **Photo panel:** large image, time, coordinates, elevation, camera/lens/exposure, file info and a location-source badge. Inferred photos also show the reasoning and links to the anchor photos.
+- **Timeline** grouped by day, with per-day distance. Untimed photos go into an "Unplaced / undated" group.
+- **Animated playback:** the camera follows the route while the line draws in progressively and each photo gets a "now playing" postcard. There's a scrubber with day ticks, prev/next, 0.5–4× speed, and <kbd>Space</kbd> to play/pause. In the photo panel, <kbd>←</kbd>/<kbd>→</kbd> step between photos and <kbd>Esc</kbd> closes it.
+- **Local persistence** in IndexedDB. Journeys survive reloads and can be renamed or deleted from the *Journeys* menu.
+- **Sample journey:** the Torres del Paine O Circuit, 8 days and 34 photos, 8 of them deliberately without GPS so you can see inference working. It works offline: its "photos" are procedurally generated SVG landscapes.
+
+## Getting started
+
+Requires **Node ≥ 20** (tested on 22.4).
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+npm run dev     # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+That's all: there are no environment variables or keys to set. If the browser can't run WebGL, the globe is replaced by a flat schematic of the route, and the timeline, photo panel, playback and uploads all keep working.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+To add or change basemaps, edit the `BASEMAPS` list in `src/lib/map/basemaps.ts`. Any MapLibre style URL or inline style works.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Script | Purpose |
+|---|---|
+| `npm run dev` | Dev server |
+| `npm run build` / `npm start` | Production build / serve |
+| `npm test` | Unit tests (Vitest): inference, journey model, route GeoJSON, sample data |
+| `npm run lint` / `npm run typecheck` | ESLint / `tsc --noEmit` |
 
-## Learn More
+## Architecture
 
-To learn more about Next.js, take a look at the following resources:
+Each layer is a separate module with a narrow interface, so any one can be replaced (a different map library, a server store, smarter inference) without touching the others.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```
+src/
+├─ lib/
+│  ├─ journey/      # Data model (types.ts), geo + time helpers, sort / group-by-day / stats (build.ts)
+│  ├─ metadata/     # File → JourneyPhoto via exifr; thumbnails/previews; CR2 preview reader
+│  ├─ inference/    # Pure location inference for photos without GPS
+│  ├─ map/          # Pure journey → GeoJSON route + interpolation (no map-library import)
+│  ├─ playback/     # Framework-free playback engine (external store, rAF loop)
+│  ├─ storage/      # IndexedDB persistence
+│  └─ sample/       # Torres del Paine O Circuit + procedural landscape images
+└─ components/
+   ├─ map/JourneyMap.tsx    # MapLibre globe/flat views, basemap swaps, terrain, markers, route, follow camera
+   ├─ map/MapFallback.tsx   # Flat schematic map when WebGL is unavailable
+   ├─ TrailStoryApp.tsx     # Orchestrator: ingest pipeline, selection, layout
+   ├─ Timeline.tsx · PhotoDrawer.tsx · PlaybackBar.tsx · NowPlaying.tsx · Header.tsx · Welcome.tsx
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+**Pipeline:** `File[]` → `extractPhotos` (metadata) → `inferLocations` (inference) → `buildJourney` (sort, days, stats) → `saveJourney` (storage) → `JourneyMap` + UI.
 
-## Deploy on Vercel
+### Data model (abridged)
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```ts
+interface JourneyPhoto {
+  id: string; fileName: string; fileType: "jpeg" | "heic" | "cr2" | "png" | "other";
+  capturedAt?: string;            // local wall-clock "YYYY-MM-DDTHH:mm:ss"
+  gps?: GeoPoint;                 // as read from the file, never modified
+  location?: GeoPoint;            // final position: GPS or inferred
+  locationSource: "gps" | "interpolated" | "nearest" | "none";
+  inference?: { confidence: "high" | "medium" | "low"; basedOn: string[]; note: string };
+  camera: CameraInfo; thumbnailUrl?: string; imageUrl?: string;
+}
+interface Journey { id; title; photos: JourneyPhoto[]; days: JourneyDay[]; stats: JourneyStats }
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+### Location inference
+
+For each photo that has a timestamp but no GPS:
+
+1. **Geotagged photos exist both before and after it in time:** interpolate linearly by time fraction, including altitude. → `interpolated`. Confidence is **high** when the anchors are ≤ 30 min apart, **medium** when ≤ 3 h, **low** otherwise.
+2. **Only one side exists:** use that anchor's position. → `nearest`. Confidence is **medium** within 30 min, **low** otherwise. Nothing is inferred beyond 24 h.
+3. **No timestamp, or no anchor in range:** the photo stays **unplaced**. It is still listed in the timeline but not drawn on the map.
+
+Inferred photos are always marked: a dashed violet marker with a ≈ badge, dashed route segments, "≈ inferred" in the timeline, and an "Estimated location" explanation in the photo panel.
+
+### Notes & limits
+
+- **Timezones:** EXIF times usually carry no offset, so times are treated as local wall-clock time where each photo was taken, and days are grouped by that date.
+- **Storage:** uploads keep downscaled copies (256 px thumbnail + 1600 px preview) in IndexedDB. Originals are never stored.
+- **HEIC outside Safari** shows the embedded thumbnail. Full decoding (e.g. `heic2any`) is a possible follow-up.
+- **Free tile services:** OpenFreeMap and AWS Terrain Tiles are free, community/open-data services with no SLA. For a production launch, consider self-hosting tiles or a paid provider. Only `src/lib/map/basemaps.ts` and `TERRAIN_TILES` would change. The satellite imagery is licensed for non-commercial use only, so a commercial launch needs a different imagery provider.
+- **Tailwind is pinned to 4.1.13.** Tailwind ≥ 4.2 depends on an ESM-only `magic-string`, which needs Node ≥ 22.12.
+
+## Roadmap ideas
+
+Reverse-geocoded place names · GPX import to snap the route to real tracks · `OffsetTimeOriginal` timezone support · marker clustering for very large libraries · shareable read-only journeys.
