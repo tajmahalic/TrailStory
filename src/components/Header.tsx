@@ -124,7 +124,7 @@ export default function Header(props: Props) {
             Journeys ▾
           </button>
           {menu && (
-            <div className="glass animate-fade-up absolute right-0 mt-2 w-72 rounded-2xl p-2 text-[13px]">
+            <div className="glass glass-menu animate-fade-up absolute right-0 z-30 mt-2 w-72 rounded-2xl p-2 text-[13px]">
               <button
                 type="button"
                 onClick={() => {

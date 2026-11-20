@@ -38,6 +38,11 @@ body {
   box-shadow: 0 20px 60px -20px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 
+.glass-menu {
+  /* Popovers sit over bright photo markers: keep them near-opaque. */
+  background: rgba(10, 12, 20, 0.96);
+}
+
 .thin-scroll {
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.15) transparent;

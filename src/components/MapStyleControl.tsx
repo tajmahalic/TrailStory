@@ -45,7 +45,7 @@ export default function MapStyleControl({ basemap, view, onBasemap, onView }: Pr
       </button>
 
       {open && (
-        <div className="glass animate-fade-up absolute right-0 z-30 mt-2 w-[min(300px,calc(100vw-24px))] rounded-2xl p-3">
+        <div className="glass glass-menu animate-fade-up fixed inset-x-3 top-16 z-30 rounded-2xl p-3 md:absolute md:inset-x-auto md:top-auto md:right-0 md:mt-2 md:w-[300px]">
           <div className="mb-2 text-[10.5px] uppercase tracking-[0.16em] text-white/45">View</div>
           <div role="radiogroup" aria-label="View mode" className="grid grid-cols-2 gap-1 rounded-xl bg-white/5 p-1">
             {(
