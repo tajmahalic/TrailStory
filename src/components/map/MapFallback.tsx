@@ -2,8 +2,8 @@
 
 import { useMemo } from "react";
 import type { Journey } from "@/lib/journey/types";
-import { routeStops } from "@/lib/map/route";
-import { boundsOf } from "@/lib/journey/geo";
+import { photoStops, routeStops } from "@/lib/map/route";
+import { boundsOf, longitudeDelta } from "@/lib/journey/geo";
 
 /**
  * Shown when the 3D map can't start (e.g. WebGL unavailable). Draws a flat
@@ -20,8 +20,9 @@ export default function MapFallback({
   onSelect: (id: string) => void;
   reason?: string;
 }) {
+  const markers = useMemo(() => (journey ? photoStops(journey) : []), [journey]);
   const stops = useMemo(() => (journey ? routeStops(journey) : []), [journey]);
-  const b = boundsOf(stops.map((s) => s.point));
+  const b = boundsOf(markers.map((s) => s.point));
   const project = (lng: number, lat: number) => {
     if (!b) return [50, 50];
     // Equirectangular with cos(lat) correction so shapes aren't stretched.
@@ -29,7 +30,7 @@ export default function MapFallback({
     const w = Math.max((b[2] - b[0]) * k, 1e-4);
     const h = Math.max(b[3] - b[1], 1e-4);
     const s = Math.min(70 / w, 60 / h);
-    return [50 + (lng - (b[0] + b[2]) / 2) * k * s, 50 - (lat - (b[1] + b[3]) / 2) * s];
+    return [50 + longitudeDelta((b[0] + b[2]) / 2, lng) * k * s, 50 - (lat - (b[1] + b[3]) / 2) * s];
   };
 
   return (
@@ -53,7 +54,7 @@ export default function MapFallback({
             />
           );
         })}
-        {stops.map((s) => {
+        {markers.map((s) => {
           const [x, y] = project(s.point.lng, s.point.lat);
           return (
             <circle

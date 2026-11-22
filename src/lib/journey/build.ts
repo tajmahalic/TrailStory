@@ -35,7 +35,7 @@ export function groupByDay(photos: JourneyPhoto[]): JourneyDay[] {
 
 /** Photos that have a final location, in route order. */
 export function placedPhotos(photos: JourneyPhoto[]): JourneyPhoto[] {
-  return photos.filter((p) => p.location && p.capturedAt);
+  return photos.filter((p) => p.location && !p.timeIsFallback && Number.isFinite(wallMs(p.capturedAt)));
 }
 
 export function computeStats(photos: JourneyPhoto[], days: JourneyDay[]): JourneyStats {
@@ -46,14 +46,15 @@ export function computeStats(photos: JourneyPhoto[], days: JourneyDay[]): Journe
   for (let i = 0; i < route.length; i++) {
     const loc = route[i].location!;
     if (loc.altitude != null) maxAlt = Math.max(maxAlt ?? -Infinity, loc.altitude);
-    if (i === 0) continue;
+    if (i === 0 || !Number.isFinite(wallMs(route[i].capturedAt)) ||
+      !Number.isFinite(wallMs(route[i - 1].capturedAt))) continue;
     const prev = route[i - 1].location!;
     distanceKm += haversineKm(prev, loc);
     if (prev.altitude != null && loc.altitude != null && loc.altitude > prev.altitude) {
       gain += loc.altitude - prev.altitude;
     }
   }
-  const timed = photos.filter((p) => p.capturedAt);
+  const timed = photos.filter((p) => Number.isFinite(wallMs(p.capturedAt)));
   return {
     distanceKm,
     elevationGainM: Math.round(gain),

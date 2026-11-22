@@ -84,6 +84,7 @@ export class PlaybackStore {
   }
 
   private tick = (now: number) => {
+    if (!this.state.playing) return;
     const dt = Math.min(64, now - this.last) * this.state.speed;
     this.last = now;
     let { progress } = this.state;
@@ -106,7 +107,8 @@ export class PlaybackStore {
       return;
     }
     this.set({ progress });
-    this.raf = requestAnimationFrame(this.tick);
+    // A subscriber can pause synchronously while processing this update.
+    if (this.state.playing) this.raf = requestAnimationFrame(this.tick);
   };
 }
 

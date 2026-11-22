@@ -7,9 +7,9 @@
  */
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { inferLocations } from "@/lib/inference";
-import { buildJourney } from "@/lib/journey/build";
-import { dateKey, formatDate } from "@/lib/journey/time";
+import { adjustPhotoBatch, completePhotoBatch } from "@/lib/journey/batch";
+import { sortPhotos } from "@/lib/journey/build";
+import { dateKey, formatDate, hasTimeOffset } from "@/lib/journey/time";
 import type { Journey, JourneyPhoto } from "@/lib/journey/types";
 import {
   DEFAULT_BASEMAP,
@@ -20,7 +20,7 @@ import {
   type ViewMode,
 } from "@/lib/map/basemaps";
 import { routeStops } from "@/lib/map/route";
-import { ACCEPT_ATTR, extractPhotos, isSupportedFile, type ExtractProgress } from "@/lib/metadata";
+import { extractPhotos, isSupportedFile, type ExtractProgress } from "@/lib/metadata";
 import { activeStopIndex, PlaybackStore } from "@/lib/playback/store";
 import { getSampleJourney } from "@/lib/sample/torresDelPaine";
 import {
@@ -32,6 +32,10 @@ import {
   setLastOpened,
   type JourneySummary,
 } from "@/lib/storage";
+import { collectDroppedFiles } from "@/lib/metadata/drop";
+import { type ImportOptions } from "@/lib/metadata/sources";
+import BatchSettingsDialog from "./BatchSettingsDialog";
+import ImportDialog from "./ImportDialog";
 import Header from "./Header";
 import MapFallback from "./map/MapFallback";
 import MapStyleControl from "./MapStyleControl";
@@ -46,7 +50,7 @@ const JourneyMap = dynamic(() => import("./map/JourneyMap"), { ssr: false });
 const SAMPLE_ID = "sample-torres-del-paine";
 
 function autoTitle(photos: JourneyPhoto[]): string {
-  const times = photos.map((p) => p.capturedAt).filter(Boolean).sort() as string[];
+  const times = sortPhotos(photos).map((p) => p.capturedAt).filter(Boolean) as string[];
   if (!times.length) return "Untitled journey";
   const a = formatDate(dateKey(times[0]), false);
   const b = formatDate(dateKey(times[times.length - 1]), false);
@@ -78,11 +82,13 @@ export default function TrailStoryApp() {
   const [dragging, setDragging] = useState(false);
   const [progress, setProgress] = useState<ExtractProgress>();
   const [notice, setNotice] = useState<string>();
-  const fileInput = useRef<HTMLInputElement>(null);
-  const appendRef = useRef(false);
+  const [importRequest, setImportRequest] = useState<{ append: boolean; files?: File[] }>();
+  const [batchSettingsOpen, setBatchSettingsOpen] = useState(false);
+  const ingestingRef = useRef(false);
   const isMobile = useIsMobile();
 
   const playback = useMemo(() => new PlaybackStore(), []);
+  useEffect(() => () => playback.pause(), [playback]);
   const playing = useSyncExternalStore(
     playback.subscribe,
     () => playback.getSnapshot().playing,
@@ -145,7 +151,7 @@ export default function TrailStoryApp() {
 
   /* ---------- notices auto-dismiss ---------- */
   useEffect(() => {
-    if (!notice) return;
+    if (!notice || notice.includes("NOT SAVED:")) return;
     const t = setTimeout(() => setNotice(undefined), 6000);
     return () => clearTimeout(t);
   }, [notice]);
@@ -168,47 +174,73 @@ export default function TrailStoryApp() {
 
   /* ---------- ingest ---------- */
   const ingest = useCallback(
-    async (files: File[], append: boolean) => {
-      const usable = files.filter(isSupportedFile);
-      if (!usable.length) {
-        setNotice("None of those files are supported. Try JPEG, HEIC or CR2 photos.");
-        return;
-      }
-      playback.pause();
-      setProgress({ done: 0, total: usable.length });
-      const { photos, failed } = await extractPhotos(files, setProgress);
-      setProgress(undefined);
-      if (!photos.length) {
-        setNotice("Couldn’t read any photos from that batch.");
-        return;
-      }
-
-      const base = append && journey && !journey.isSample ? journey : undefined;
-      const all = [...(base?.photos ?? []), ...photos];
-      const built = buildJourney(inferLocations(all), {
-        id: base?.id,
-        title: base?.title ?? autoTitle(all),
-      });
+    async (files: File[], append: boolean, options: ImportOptions) => {
+      if (ingestingRef.current) return;
+      ingestingRef.current = true;
       try {
-        await saveJourney(built);
-      } catch {
-        setNotice("Journey built, but browser storage is full or unavailable, so it won’t survive a reload.");
-      }
-      setSaved(await listJourneys());
-      await openJourney(built);
+        const usable = files.filter(isSupportedFile);
+        if (!usable.length) {
+          setNotice("None of those files are supported. Try JPEG, HEIC or CR2 photos.");
+          return;
+        }
+        playback.pause();
+        setProgress({ done: 0, total: usable.length });
+        const { photos, failed, warnings } = await extractPhotos(files, setProgress, 1, options);
+        setProgress(undefined);
+        if (!photos.length) {
+          setNotice("Couldn’t read any photos from that batch.");
+          return;
+        }
 
-      const gps = photos.filter((p) => p.gps).length;
-      const parts = [`Added ${photos.length} photo${photos.length === 1 ? "" : "s"} (${gps} with GPS)`];
-      if (failed.length) parts.push(`skipped ${failed.length} unsupported/unreadable`);
-      if (!gps && !base?.photos.some((p) => p.gps)) parts.push("no GPS found, so nothing can be placed yet");
-      setNotice(parts.join(" · "));
+        const base = append && journey && !journey.isSample ? journey : undefined;
+        const all = [...(base?.photos ?? []), ...photos];
+        // No intermediate inference while files are being extracted.
+        const built = completePhotoBatch(photos, autoTitle(all), base);
+        let persisted = true;
+        try {
+          await saveJourney(built);
+        } catch {
+          persisted = false;
+        }
+        setSaved(await listJourneys());
+        await openJourney(built);
+
+        const gps = photos.filter((p) => p.gps).length;
+        const parts = [`Added ${photos.length} photo${photos.length === 1 ? "" : "s"} (${gps} with recorded locations)`];
+        if (!persisted) parts.push("NOT SAVED: browser storage is full or unavailable; this journey will be lost on reload");
+        if (failed.length) parts.push(`skipped ${failed.length} unsupported/unreadable`);
+        if (warnings.length) parts.push(`${warnings.length} metadata files skipped`);
+        const unknownZones = photos.filter((p) => !p.timeIsFallback && p.capturedAt && !hasTimeOffset(p.capturedAt)).length;
+        if (unknownZones) parts.push(`${unknownZones} without a timezone; use Photo batches to align clocks`);
+        parts.push(`${built.stats.geotagged} recorded · ${built.stats.inferred} estimated · ${built.stats.unplaced} unplaced`);
+        if (!gps && !base?.photos.some((p) => p.gps)) parts.push("no GPS found, so nothing can be placed yet");
+        setNotice(parts.join(" · "));
+      } catch {
+        setNotice("Couldn’t finish importing these photos. Please try a smaller batch.");
+      } finally {
+        ingestingRef.current = false;
+        setProgress(undefined);
+      }
     },
     [journey, openJourney, playback],
   );
 
   const pickFiles = (append: boolean) => {
-    appendRef.current = append;
-    fileInput.current?.click();
+    if (!ingestingRef.current) { playback.pause(); setImportRequest({ append }); }
+  };
+
+  const applyBatchSettings = async (batchId: string, options: ImportOptions) => {
+    if (!journey || ingestingRef.current) return;
+    playback.pause();
+    const next = adjustPhotoBatch(journey, batchId, options);
+    setJourney(next);
+    try {
+      await saveJourney(next);
+      setSaved(await listJourneys());
+      setNotice(`Batch updated · ${next.stats.inferred} estimated · ${next.stats.unplaced} unplaced`);
+    } catch {
+      setNotice("NOT SAVED: times updated in this session, but browser storage is full or unavailable.");
+    }
   };
 
   /* ---------- window-wide drag & drop ---------- */
@@ -234,8 +266,16 @@ export default function TrailStoryApp() {
       e.preventDefault();
       depth = 0;
       setDragging(false);
-      const files = Array.from(e.dataTransfer?.files ?? []);
-      ingest(files, !!journey && !journey.isSample);
+      if (ingestingRef.current || importRequest || batchSettingsOpen) return;
+      const fallback = Array.from(e.dataTransfer?.files ?? []);
+      const entries = Array.from(e.dataTransfer?.items ?? []).filter((i) => i.kind === "file").map((i) => i.webkitGetAsEntry?.() ?? null);
+      playback.pause();
+      ingestingRef.current = true;
+      setProgress({ done: 0, total: 0, current: "Reading folder…" });
+      collectDroppedFiles(entries, fallback).then((files) => {
+        setImportRequest({ append: !!journey && !journey.isSample, files });
+      }).catch((err) => setNotice(err instanceof Error ? err.message : "Could not open that folder."))
+        .finally(() => { ingestingRef.current = false; setProgress(undefined); });
     };
     window.addEventListener("dragenter", enter);
     window.addEventListener("dragover", over);
@@ -247,12 +287,14 @@ export default function TrailStoryApp() {
       window.removeEventListener("dragleave", leave);
       window.removeEventListener("drop", drop);
     };
-  }, [ingest, journey]);
+  }, [journey, importRequest, batchSettingsOpen, playback]);
 
   /* ---------- keyboard: space toggles playback ---------- */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
+      const target = e.target as HTMLElement;
+      if (target?.closest("dialog") || target?.isContentEditable) return;
+      const tag = target?.tagName;
       if (e.code === "Space" && journey && tag !== "INPUT" && tag !== "BUTTON") {
         e.preventDefault();
         playback.toggle();
@@ -300,18 +342,14 @@ export default function TrailStoryApp() {
       {/* vignette for legibility of floating panels */}
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_55%,rgba(4,5,10,0.55)_100%)]" />
 
-      <input
-        ref={fileInput}
-        type="file"
-        multiple
-        accept={ACCEPT_ATTR}
-        className="hidden"
-        onChange={(e) => {
-          const files = Array.from(e.target.files ?? []);
-          e.target.value = "";
-          if (files.length) ingest(files, appendRef.current);
-        }}
-      />
+      {importRequest && (
+        <ImportDialog initialFiles={importRequest.files} append={importRequest.append}
+          onClose={() => setImportRequest(undefined)}
+          onImport={(files, options) => { void ingest(files, importRequest.append, options); }} />
+      )}
+      {batchSettingsOpen && journey && (
+        <BatchSettingsDialog journey={journey} onApply={applyBatchSettings} onClose={() => setBatchSettingsOpen(false)} />
+      )}
 
       {!journey && !booting && (
         <Welcome
@@ -334,6 +372,7 @@ export default function TrailStoryApp() {
               setSaved(await listJourneys());
             }}
             onPickFiles={pickFiles}
+            onManageBatches={journey.photos.some((p) => p.importBatchId) ? () => { playback.pause(); setBatchSettingsOpen(true); } : undefined}
             onSample={() => openJourney(getSampleJourney())}
             onOpenSaved={async (id) => openJourney(await loadJourney(id))}
             onDeleteSaved={async (id) => {
@@ -434,7 +473,7 @@ export default function TrailStoryApp() {
       )}
 
       {notice && (
-        <div className="absolute left-1/2 top-4 z-50 -translate-x-1/2 animate-fade-up">
+        <div role="status" className="absolute left-1/2 top-4 z-50 -translate-x-1/2 animate-fade-up">
           <button
             type="button"
             onClick={() => setNotice(undefined)}
@@ -452,7 +491,7 @@ function Legend() {
   return (
     <div className="flex items-center gap-3 text-[10.5px] text-white/50">
       <span className="flex items-center gap-1.5">
-        <span className="h-2.5 w-2.5 rounded-full border-2 border-gps" /> GPS
+        <span className="h-2.5 w-2.5 rounded-full border-2 border-gps" /> Recorded
       </span>
       <span className="flex items-center gap-1.5">
         <span className="h-2.5 w-2.5 rounded-full border-2 border-dashed border-inferred" /> Inferred

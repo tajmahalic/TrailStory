@@ -11,7 +11,7 @@
  * and `inference` are (re)computed.
  */
 import { lerpPoint } from "../journey/geo";
-import { formatDuration, formatTime, wallMs } from "../journey/time";
+import { formatDuration, formatTime, hasTimeOffset, wallMs } from "../journey/time";
 import type { Confidence, JourneyPhoto } from "../journey/types";
 
 export interface InferenceOptions {
@@ -19,7 +19,7 @@ export interface InferenceOptions {
   highWithinMs?: number;
   /** Gap (ms) at or below which an estimate is "medium" confidence. */
   mediumWithinMs?: number;
-  /** Beyond this gap (ms) a one-sided estimate is not attempted at all. */
+  /** Maximum interpolation span or one-sided distance from an anchor. */
   maxNearestGapMs?: number;
 }
 
@@ -47,15 +47,32 @@ export function inferLocations(photos: JourneyPhoto[], options: InferenceOptions
       : { ...p, location: undefined, locationSource: "none", inference: undefined },
   );
 
-  const anchors = base
-    .map((p, i) => ({ p, i, t: wallMs(p.capturedAt) }))
-    .filter((a) => a.p.gps && !Number.isNaN(a.t))
-    .sort((a, b) => a.t - b.t);
-
-  if (!anchors.length) return base;
+  // Known instants can be compared across all sources. Unknown wall clocks are
+  // comparable only within one import batch and camera; file dates are not capture times.
+  const domainFor = (p: JourneyPhoto) => hasTimeOffset(p.capturedAt) ? "instant" :
+    `wall:${p.importBatchId ?? "legacy"}:${p.camera.make ?? ""}:${p.camera.model ?? ""}`;
+  const groups = new Map<string, { anchors: { p: JourneyPhoto; t: number }[]; conflicts: Set<number> }>();
+  for (const p of base) {
+    const t = wallMs(p.capturedAt);
+    if (!p.gps || p.timeIsFallback || !Number.isFinite(t)) continue;
+    const key = domainFor(p);
+    let group = groups.get(key);
+    if (!group) { group = { anchors: [], conflicts: new Set() }; groups.set(key, group); }
+    group.anchors.push({ p, t });
+  }
+  for (const { anchors, conflicts } of groups.values()) {
+    anchors.sort((a, b) => a.t - b.t);
+    for (let i = 1; i < anchors.length; i++) {
+      const a = anchors[i - 1], b = anchors[i];
+      if (a.t === b.t && (a.p.gps!.lat !== b.p.gps!.lat || a.p.gps!.lng !== b.p.gps!.lng)) conflicts.add(a.t);
+    }
+  }
 
   return base.map((p) => {
-    if (p.gps) return p;
+    if (p.gps || p.timeIsFallback) return p;
+    const group = groups.get(domainFor(p));
+    if (!group) return p;
+    const { anchors, conflicts } = group;
     const t = wallMs(p.capturedAt);
     if (Number.isNaN(t)) return p;
 
@@ -68,7 +85,9 @@ export function inferLocations(photos: JourneyPhoto[], options: InferenceOptions
     const before = idx >= 0 ? anchors[idx] : undefined;
     const after = idx + 1 < anchors.length ? anchors[idx + 1] : undefined;
 
-    if (before && after && after.t > before.t) {
+    if ((before && conflicts.has(before.t)) || (after && conflicts.has(after.t))) return p;
+
+    if (before && after && after.t > before.t && after.t - before.t <= o.maxNearestGapMs) {
       const frac = (t - before.t) / (after.t - before.t);
       const gap = after.t - before.t;
       return {
@@ -85,7 +104,8 @@ export function inferLocations(photos: JourneyPhoto[], options: InferenceOptions
       };
     }
 
-    const nearest = before ?? after;
+    const nearest = !before ? after : !after ? before :
+      t - before.t <= after.t - t ? before : after;
     if (!nearest) return p;
     const gap = Math.abs(t - nearest.t);
     if (gap > o.maxNearestGapMs) return p;
@@ -97,7 +117,7 @@ export function inferLocations(photos: JourneyPhoto[], options: InferenceOptions
         confidence: confidenceFor(gap, o, true),
         basedOn: [nearest.p.id],
         note: `Placed at ${nearest.p.fileName}, the closest geotagged photo in time (${formatDuration(gap)} ${
-          before ? "earlier" : "later"
+          nearest.t <= t ? "earlier" : "later"
         }).`,
       },
     };

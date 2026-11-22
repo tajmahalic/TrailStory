@@ -11,16 +11,19 @@ export async function extractTiffIfd0Jpeg(file: Blob): Promise<Blob | undefined>
   if (!le && order !== 0x4d4d) return undefined;
   if (head.getUint16(2, le) !== 42) return undefined;
   const ifd0 = head.getUint32(4, le);
-  if (ifd0 + 2 > head.byteLength) return undefined;
+  if (ifd0 < 8 || ifd0 + 2 > head.byteLength) return undefined;
 
   const count = head.getUint16(ifd0, le);
+  if (ifd0 + 2 + count * 12 + 4 > head.byteLength) return undefined;
   let offset: number | undefined;
   let length: number | undefined;
   for (let i = 0; i < count; i++) {
     const e = ifd0 + 2 + i * 12;
     if (e + 12 > head.byteLength) break;
     const tag = head.getUint16(e, le);
+    if (tag !== 0x0111 && tag !== 0x0117) continue;
     const type = head.getUint16(e + 2, le);
+    if ((type !== 3 && type !== 4) || head.getUint32(e + 4, le) !== 1) return undefined;
     const val = type === 3 ? head.getUint16(e + 8, le) : head.getUint32(e + 8, le);
     if (tag === 0x0111) offset = val; // StripOffsets
     if (tag === 0x0117) length = val; // StripByteCounts

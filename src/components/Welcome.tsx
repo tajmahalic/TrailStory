@@ -23,8 +23,8 @@ export default function Welcome({ onPickFiles, onSample, saved, onOpenSaved }: P
           Your photos already know <span className="italic text-gps-soft">where you’ve been.</span>
         </h1>
         <p className="mt-4 text-[15px] leading-relaxed text-white/60">
-          Drop a folder of travel photos. TrailStory reads their GPS, time, elevation and camera data in your browser, then
-          lays the journey out on a 3D globe and fills in the gaps. Nothing is uploaded.
+          Combine photos from iPhone, Android, Canon, or downloaded iCloud and Google Photos folders.
+          We read each batch in your browser, place recorded locations, then estimate the gaps across your journey. Nothing is uploaded.
         </p>
 
         <button
@@ -35,8 +35,8 @@ export default function Welcome({ onPickFiles, onSample, saved, onOpenSaved }: P
           <span className="flex h-11 w-11 items-center justify-center rounded-full bg-gps/15 text-gps transition group-hover:scale-110">
             <UploadIcon />
           </span>
-          <span className="text-[15px] font-medium text-white">Drop photos anywhere, or click to choose</span>
-          <span className="text-[12px] text-white/45">JPEG · HEIC · Canon CR2 RAW · batch upload</span>
+          <span className="text-[15px] font-medium text-white">Choose a photo batch or folder</span>
+          <span className="text-[12px] text-white/45">JPEG · HEIC · PNG · Canon CR2 · Google metadata</span>
         </button>
 
         <button

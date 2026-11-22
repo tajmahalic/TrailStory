@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useMemo } from "react";
-import { formatDateTime } from "@/lib/journey/time";
+import { formatDateTime, hasTimeOffset } from "@/lib/journey/time";
 import type { Journey, JourneyPhoto } from "@/lib/journey/types";
+import { sourceLabel } from "@/lib/metadata/sources";
 import { LocationBadge } from "./LocationBadge";
 import { cameraName, FILE_LABEL, formatAltitude, formatCoords, formatExposure } from "./ui/format";
 import { CameraIcon, ChevronLeft, ChevronRight, ClockIcon, CloseIcon, MountainIcon, PinIcon } from "./ui/Icons";
@@ -23,7 +24,8 @@ export default function PhotoDrawer({ journey, photo, onClose, onSelect }: Props
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.tagName === "INPUT") return;
+      const target = e.target as HTMLElement;
+      if (target?.closest("dialog") || target?.isContentEditable || ["INPUT", "SELECT", "TEXTAREA"].includes(target?.tagName)) return;
       if (e.key === "Escape") onClose();
       if (e.key === "ArrowLeft" && prev) onSelect(prev.id);
       if (e.key === "ArrowRight" && next) onSelect(next.id);
@@ -101,17 +103,26 @@ export default function PhotoDrawer({ journey, photo, onClose, onSelect }: Props
         )}
         {photo.locationSource === "none" && (
           <div className="rounded-2xl border border-white/10 bg-white/5 p-3 text-[12.5px] text-white/60">
-            No GPS and no nearby geotagged photos in time, so this photo can’t be placed on the map.
+            {photo.timeIsFallback || !photo.capturedAt
+              ? "No recorded location or reliable capture time. A file date alone is not used to estimate locations."
+              : !hasTimeOffset(photo.capturedAt)
+                ? "No recorded location. This camera time has no timezone; use Journeys → Photo batches to align it with phone photos."
+                : "No compatible recorded locations nearby in time. Add another batch from the same trip to estimate this photo’s location."}
           </div>
         )}
 
         <dl className="grid grid-cols-1 gap-3 text-[13px]">
+          <Row icon={<CameraIcon />} label="Imported from">{sourceLabel(photo.importSource)}</Row>
           <Row icon={<ClockIcon />} label="Captured">
             {formatDateTime(photo.capturedAt)}
-            {photo.timeIsFallback && <span className="ml-1 text-white/40">(from file date)</span>}
+            {photo.timeIsFallback && <span className="ml-1 text-white/40">(from file date; not used for inference)</span>}
+            {photo.captureTimeSource === "google-sidecar" && <div className="text-xs text-white/50">From Google Photos metadata</div>}
+            {hasTimeOffset(photo.capturedAt) && <div className="text-xs text-white/50">UTC offset {photo.capturedAt?.match(/(Z|[+-]\d{2}:\d{2})$/)?.[1]?.replace("Z", "+00:00")}</div>}
+            {(photo.originalCapturedAt && photo.originalCapturedAt !== photo.capturedAt) && <div className="text-xs text-white/50">Batch clock adjustment applied; original: {photo.originalCapturedAt}</div>}
           </Row>
           <Row icon={<PinIcon />} label={inferred ? "Estimated position" : "Position"}>
             <span className="font-mono text-[12px]">{formatCoords(photo.location)}</span>
+            {photo.gpsMetadataSource === "google-sidecar" && <div className="text-xs text-white/50">From Google Photos metadata</div>}
           </Row>
           <Row icon={<MountainIcon />} label="Elevation">
             {formatAltitude(photo.location?.altitude)}

@@ -85,7 +85,7 @@ const START = Date.UTC(2025, 0, 12); // 12 Jan 2025
 function dateFor(day: number, time: string): string {
   const d = new Date(START + (day - 1) * 86400000);
   const ymd = d.toISOString().slice(0, 10);
-  return `${ymd}T${time}:00`;
+  return `${ymd}T${time}:00-03:00`;
 }
 
 let cached: Journey | undefined;
