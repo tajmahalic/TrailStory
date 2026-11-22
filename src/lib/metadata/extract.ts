@@ -3,10 +3,12 @@
  * Runs entirely in the browser using exifr.
  */
 import exifr from "exifr";
-import { toWallClock } from "../journey/time";
+import { wallMs } from "../journey/time";
 import type { CameraInfo, GeoPoint, JourneyPhoto, PhotoFileType } from "../journey/types";
 import { decodeBlob, resizeToDataUrl } from "./images";
 import { extractTiffIfd0Jpeg } from "./tiffPreview";
+import { applyImportOptions, validateImportOptions, type ImportOptions } from "./sources";
+import { mergePhotoSidecar, readPhotoSidecars, relativeFilePath } from "./sidecars";
 
 export const ACCEPTED_EXTENSIONS = [".jpg", ".jpeg", ".heic", ".heif", ".cr2", ".png"];
 export const ACCEPT_ATTR = [
@@ -49,20 +51,32 @@ export function readGps(tags: ExifRecord): GeoPoint | undefined {
   const lat = num(tags.latitude);
   const lng = num(tags.longitude);
   if (lat == null || lng == null) return undefined;
-  if (Math.abs(lat) > 90 || Math.abs(lng) > 180 || (lat === 0 && lng === 0)) return undefined;
+  if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return undefined;
   let altitude = num(tags.GPSAltitude);
-  if (altitude != null && Number(tags.GPSAltitudeRef) === 1) altitude = -altitude;
+  // Exactly 0,0 with no altitude is a "no fix" placeholder written by some apps and editors.
+  if (lat === 0 && lng === 0 && !altitude) return undefined;
+  if (altitude != null && Number(ArrayBuffer.isView(tags.GPSAltitudeRef) ? (tags.GPSAltitudeRef as Uint8Array)[0] : tags.GPSAltitudeRef) === 1) altitude = -altitude;
   return { lat, lng, altitude };
 }
 
 export function readCaptureTime(tags: ExifRecord): string | undefined {
   for (const key of ["DateTimeOriginal", "CreateDate", "DateTimeDigitized", "ModifyDate"]) {
     const v = tags[key];
-    if (v instanceof Date && !Number.isNaN(v.getTime())) return toWallClock(v);
+    if (v instanceof Date && !Number.isNaN(v.getTime())) return v.toISOString();
     if (typeof v === "string") {
-      // "2024:02:03 10:15:00"
+      // Read the camera wall time directly, without the viewer's timezone.
       const m = v.match(/^(\d{4})[:-](\d{2})[:-](\d{2})[ T](\d{2}):(\d{2}):(\d{2})/);
-      if (m) return `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}`;
+      if (m) {
+        const local = `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}`;
+        const offsetKey = key === "DateTimeOriginal" ? "OffsetTimeOriginal" :
+          key === "CreateDate" || key === "DateTimeDigitized" ? "OffsetTimeDigitized" : "OffsetTime";
+        const suffix = v.slice(m[0].length).trim();
+        const offset = str(tags[offsetKey]);
+        const zone = /^(Z|[+-]\d{2}:\d{2})$/.test(suffix) ? suffix :
+          offset && /^[+-]\d{2}:\d{2}$/.test(offset) ? offset : "";
+        const result = local + zone;
+        if (Number.isFinite(wallMs(result))) return result;
+      }
     }
   }
   return undefined;
@@ -113,8 +127,10 @@ async function imageSources(file: File, type: PhotoFileType): Promise<Array<() =
 
 async function buildImagery(file: File, type: PhotoFileType) {
   for (const get of await imageSources(file, type)) {
-    const blob = await get();
-    if (!blob) continue;
+    // A failed preview must not discard otherwise readable photo metadata.
+    let blob: Blob | undefined;
+    try { blob = await get(); } catch { continue; }
+    if (!blob || blob.size > 32 * 1024 * 1024) continue;
     const img = await decodeBlob(blob);
     if (!img) continue;
     return {
@@ -140,6 +156,7 @@ export async function extractPhoto(file: File): Promise<JourneyPhoto> {
   try {
     tags =
       ((await exifr.parse(file, {
+        reviveValues: false,
         tiff: true,
         exif: true,
         gps: true,
@@ -155,7 +172,7 @@ export async function extractPhoto(file: File): Promise<JourneyPhoto> {
   let capturedAt = readCaptureTime(tags);
   let timeIsFallback = false;
   if (!capturedAt && file.lastModified) {
-    capturedAt = toWallClock(new Date(file.lastModified));
+    capturedAt = new Date(file.lastModified).toISOString();
     timeIsFallback = true;
   }
 
@@ -168,6 +185,8 @@ export async function extractPhoto(file: File): Promise<JourneyPhoto> {
     fileType,
     capturedAt,
     timeIsFallback,
+    captureTimeSource: capturedAt ? timeIsFallback ? "file" : "exif" : undefined,
+    gpsMetadataSource: gps ? "exif" : undefined,
     gps,
     location: gps,
     locationSource: gps ? "gps" : "none",
@@ -189,20 +208,33 @@ export interface ExtractProgress {
 export async function extractPhotos(
   files: File[],
   onProgress?: (p: ExtractProgress) => void,
-  concurrency = 4,
-): Promise<{ photos: JourneyPhoto[]; failed: string[] }> {
+  concurrency = 1,
+  options: ImportOptions = { source: "mixed" },
+): Promise<{ photos: JourneyPhoto[]; failed: string[]; warnings: string[] }> {
+  validateImportOptions(options);
+  const batchId = `batch-${globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${(counter++).toString(36)}`}`;
+  const { byPath, warnings } = await readPhotoSidecars(files);
   const supported = files.filter(isSupportedFile);
-  const failed = files.filter((f) => !isSupportedFile(f)).map((f) => f.name);
-  const photos: JourneyPhoto[] = [];
+  const failed = files.filter((f) => !isSupportedFile(f) && !/\.json$/i.test(f.name)).map((f) => f.name);
+  const pathCounts = new Map<string, number>();
+  for (const file of supported) {
+    const path = relativeFilePath(file);
+    pathCounts.set(path, (pathCounts.get(path) ?? 0) + 1);
+  }
+  const photos: Array<JourneyPhoto | undefined> = new Array(supported.length);
   let done = 0;
   let next = 0;
 
   const worker = async () => {
     while (next < supported.length) {
-      const file = supported[next++];
+      const index = next++;
+      const file = supported[index];
       onProgress?.({ done, total: supported.length, current: file.name });
       try {
-        photos.push(await extractPhoto(file));
+        const path = relativeFilePath(file);
+        const sidecar = pathCounts.get(path) === 1 ? byPath.get(path) : undefined;
+        const photo = mergePhotoSidecar(await extractPhoto(file), sidecar);
+        photos[index] = applyImportOptions(photo, options, batchId);
       } catch {
         failed.push(file.name);
       }
@@ -210,6 +242,7 @@ export async function extractPhotos(
       onProgress?.({ done, total: supported.length });
     }
   };
-  await Promise.all(Array.from({ length: Math.min(concurrency, supported.length) }, worker));
-  return { photos, failed };
+  const workers = Number.isFinite(concurrency) ? Math.max(1, Math.min(4, Math.floor(concurrency))) : 1;
+  await Promise.all(Array.from({ length: Math.min(workers, supported.length) }, worker));
+  return { photos: photos.filter((p): p is JourneyPhoto => p !== undefined), failed, warnings };
 }

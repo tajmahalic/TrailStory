@@ -6,6 +6,8 @@
 /** Where a photo's final location came from. */
 export type LocationSource = "gps" | "interpolated" | "nearest" | "none";
 
+export type ImportSource = "iphone" | "android" | "icloud" | "google-photos" | "canon" | "mixed";
+
 export type Confidence = "high" | "medium" | "low";
 
 export interface GeoPoint {
@@ -40,10 +42,21 @@ export interface JourneyPhoto {
   id: string;
   fileName: string;
   fileType: PhotoFileType;
+  /** Import provenance, separate from the camera that captured the photo. */
+  importSource?: ImportSource;
+  importBatchId?: string;
+  /** Original capture time before an explicitly requested clock adjustment. */
+  originalCapturedAt?: string;
+  assumedUtcOffset?: string;
+  /** Requested offset for this batch, including photos that already had a zone. */
+  batchUtcOffset?: string;
+  clockCorrectionMinutes?: number;
+  captureTimeSource?: "exif" | "google-sidecar" | "file";
+  gpsMetadataSource?: "exif" | "google-sidecar";
   /**
-   * Capture time as an ISO-like local wall-clock string (no offset):
-   * "2024-02-03T10:15:00". EXIF rarely carries a zone, so we treat times
-   * as local to where they were taken.
+   * Capture-local ISO timestamp, preserving an EXIF offset when available.
+   * Without an offset, the camera's wall time is retained as an unknown zone.
+   * Missing camera timezone information cannot be recovered automatically.
    */
   capturedAt?: string;
   /** True when capturedAt came from file mtime rather than EXIF. */

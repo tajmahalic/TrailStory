@@ -88,9 +88,9 @@ interface Journey { id; title; photos: JourneyPhoto[]; days: JourneyDay[]; stats
 
 For each photo that has a timestamp but no GPS:
 
-1. **Geotagged photos exist both before and after it in time:** interpolate linearly by time fraction, including altitude. → `interpolated`. Confidence is **high** when the anchors are ≤ 30 min apart, **medium** when ≤ 3 h, **low** otherwise.
-2. **Only one side exists:** use that anchor's position. → `nearest`. Confidence is **medium** within 30 min, **low** otherwise. Nothing is inferred beyond 24 h.
-3. **No timestamp, or no anchor in range:** the photo stays **unplaced**. It is still listed in the timeline but not drawn on the map.
+1. **Compatible geotagged photos exist before and after it, no more than 24 hours apart:** interpolate linearly by time fraction, including altitude. → `interpolated`. Confidence is **high** when the anchors are ≤ 30 min apart, **medium** when ≤ 3 h, **low** otherwise.
+2. **Only one side exists, or the interpolation span exceeds 24 hours:** use the closest compatible anchor's position. → `nearest`. Confidence is **medium** within 30 min, **low** otherwise. Nothing is inferred beyond 24 h.
+3. **No reliable capture timestamp, incompatible camera timezones, or no anchor in range:** the photo stays **unplaced**. It is still listed in the timeline but not drawn on the map.
 
 Inferred photos are always marked: a dashed violet marker with a ≈ badge, dashed route segments, "≈ inferred" in the timeline, and an "Estimated location" explanation in the photo panel.
 
@@ -104,4 +104,56 @@ Inferred photos are always marked: a dashed violet marker with a ≈ badge, dash
 
 ## Roadmap ideas
 
-Reverse-geocoded place names · GPX import to snap the route to real tracks · `OffsetTimeOriginal` timezone support · marker clustering for very large libraries · shareable read-only journeys.
+Reverse-geocoded place names · GPX import to snap the route to real tracks · marker clustering for very large libraries · shareable read-only journeys.
+
+## Import and storage limits
+
+Capture timestamps retain EXIF timezone offsets when present. Dates without an
+offset are kept as camera wall times, unaffected by the viewer's timezone or
+daylight-saving rules. Different cameras with missing offsets or incorrectly
+set clocks still need manual correction before their times can be compared
+reliably. Previously imported dates cannot regain discarded offsets without
+re-importing the originals.
+
+Location interpolation is limited to 24-hour anchor spans; otherwise the closest
+anchor is used only within 24 hours. Conflicting simultaneous GPS anchors are
+left unresolved. Routes crossing the antimeridian use the short longitude arc.
+
+Imports decode one image at a time by default and skip preview sources over
+32 MiB, trying embedded thumbnails instead. This reduces memory pressure but
+is not a decoded-pixel limit: highly compressed large images can still exceed
+mobile memory budgets. Journeys remain local to this browser; clearing site data
+removes them. Failed saves display a persistent warning until dismissed.
+
+## Importing photo batches
+
+Choose **Add photos** to open the batch importer. Sources are iPhone, Android,
+iCloud folder, Google Photos folder, Canon, and mixed sources. Use the phone’s
+photo/file picker for direct device imports, or **Choose folder** on supporting
+browsers. Folder drops include nested folders. Cloud imports currently mean
+**downloaded, unzipped files**, not account connections or shared-link imports.
+
+Google Takeout JSON files are matched to images by their title within the same
+folder. They fill missing capture timestamps and recorded locations without
+overwriting valid embedded metadata. Malformed, oversized, and ambiguous
+metadata files are skipped. JSON reads are limited to 1 MiB per file and 32 MiB
+per batch. Duplicate image paths do not receive ambiguous sidecar metadata.
+
+Extraction finishes for every file in a batch before inference runs **once**
+across the combined journey. Add an iPhone/Android batch after a Canon batch to
+re-estimate earlier photos. Inferred locations never become inference anchors.
+Recorded GPS remains intact; no location is guessed from image content.
+
+For cameras missing a timezone, set the trip UTC offset (for example `-03:00`).
+Optionally add a camera clock correction in minutes. Use separate batches for
+different camera clocks, timezones, or DST periods. Later, use **Journeys → Photo
+batches / adjust clocks** and press **Apply and recalculate** to recompute once.
+Every adjustment starts from the original capture timestamp. Explicit offsets
+are respected. Unknown-zone photos are compared only within the same batch and
+camera, and file modification dates are never used as inference anchors or
+inference targets. Photos with recorded coordinates remain visible even without
+a reliable capture time; they are excluded from chronological route playback.
+
+Sources and original timestamps survive local saves. Imports are capped at
+10,000 files; directory drops are capped at 20 nested levels. Original files are
+not modified, and the app does not upload them to a server.

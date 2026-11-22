@@ -1,5 +1,9 @@
 import type { GeoPoint } from "./types";
 
+/** Signed shortest longitude displacement, including unwrapped map centres. */
+export const longitudeDelta = (from: number, to: number) =>
+  (((to - from) % 360) + 540) % 360 - 180;
+
 const R_KM = 6371.0088;
 const toRad = (d: number) => (d * Math.PI) / 180;
 const toDeg = (r: number) => (r * 180) / Math.PI;
@@ -25,13 +29,15 @@ export function bearing(a: GeoPoint, b: GeoPoint): number {
 
 /** Linear interpolation between two points (fine for the short gaps between photos). */
 export function lerpPoint(a: GeoPoint, b: GeoPoint, t: number): GeoPoint {
+  if (t === 0) return { ...a };
+  if (t === 1) return { ...b };
   const altitude =
     a.altitude != null && b.altitude != null
       ? a.altitude + (b.altitude - a.altitude) * t
       : a.altitude ?? b.altitude;
   return {
     lat: a.lat + (b.lat - a.lat) * t,
-    lng: a.lng + (b.lng - a.lng) * t,
+    lng: ((a.lng + longitudeDelta(a.lng, b.lng) * t + 540) % 360) - 180,
     altitude,
   };
 }
@@ -46,5 +52,15 @@ export function boundsOf(points: GeoPoint[]): [number, number, number, number] |
     minLat = Math.min(minLat, p.lat);
     maxLat = Math.max(maxLat, p.lat);
   }
+  // Remove the largest empty arc to find the smallest longitude interval.
+  const lngs = points.map((p) => ((p.lng % 360) + 360) % 360).sort((a, b) => a - b);
+  let gap = -1, start = 0;
+  for (let i = 0; i < lngs.length; i++) {
+    const next = i + 1 < lngs.length ? lngs[i + 1] : lngs[0] + 360;
+    if (next - lngs[i] > gap) { gap = next - lngs[i]; start = (i + 1) % lngs.length; }
+  }
+  minLng = lngs[start];
+  maxLng = minLng + 360 - gap;
+  if (minLng > 180) { minLng -= 360; maxLng -= 360; }
   return [minLng, minLat, maxLng, maxLat];
 }

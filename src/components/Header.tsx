@@ -13,6 +13,7 @@ interface Props {
   onRename: (title: string) => void;
   onPickFiles: (append: boolean) => void;
   onSample: () => void;
+  onManageBatches?: () => void;
   onOpenSaved: (id: string) => void;
   onDeleteSaved: (id: string) => void;
   onHome: () => void;
@@ -56,6 +57,7 @@ export default function Header(props: Props) {
               <input
                 autoFocus
                 defaultValue={journey.title}
+                aria-label="Journey title"
                 className="w-full rounded bg-white/10 px-1.5 font-display text-lg text-white outline-none"
                 onBlur={(e) => {
                   props.onRename(e.target.value.trim() || journey.title);
@@ -69,7 +71,15 @@ export default function Header(props: Props) {
             ) : (
               <h1
                 className={`truncate font-display text-lg leading-tight text-white ${journey.isSample ? "" : "cursor-text"}`}
-                onClick={() => setEditing(true)}
+                role={journey.isSample ? undefined : "button"}
+                tabIndex={journey.isSample ? undefined : 0}
+                onClick={() => !journey.isSample && setEditing(true)}
+                onKeyDown={(e) => {
+                  if (!journey.isSample && (e.key === "Enter" || e.key === " ")) {
+                    e.preventDefault();
+                    setEditing(true);
+                  }
+                }}
                 title={journey.isSample ? undefined : "Click to rename"}
               >
                 {journey.title}
@@ -102,6 +112,7 @@ export default function Header(props: Props) {
         <button
           type="button"
           onClick={props.onToggleTimeline}
+          aria-label="Toggle timeline"
           className={`glass flex h-10 items-center gap-2 rounded-xl px-3 text-[13px] ${props.timelineOpen ? "text-white" : "text-white/60"}`}
           aria-pressed={props.timelineOpen}
         >
@@ -110,6 +121,7 @@ export default function Header(props: Props) {
         <button
           type="button"
           onClick={() => props.onPickFiles(!journey.isSample)}
+          aria-label={journey.isSample ? "Upload photos" : "Add photos"}
           className="flex h-10 items-center gap-2 rounded-xl bg-gps px-3.5 text-[13px] font-medium text-[#1d1206] shadow-[0_0_24px_rgba(255,179,71,0.3)] transition hover:brightness-110"
         >
           <UploadIcon /> <span className="hidden sm:inline">{journey.isSample ? "Upload photos" : "Add photos"}</span>
@@ -145,6 +157,10 @@ export default function Header(props: Props) {
               >
                 <UploadIcon className="text-gps" /> New journey from photos…
               </button>
+              {props.onManageBatches && (
+                <button type="button" onClick={() => { props.onManageBatches?.(); setMenu(false); }}
+                  className="flex w-full rounded-xl px-3 py-2 text-left text-white/85 hover:bg-white/5">Photo batches / adjust clocks…</button>
+              )}
               {props.saved.length > 0 && <div className="my-1 border-t border-white/5" />}
               {props.saved.map((j) => (
                 <div key={j.id} className="group flex items-center rounded-xl hover:bg-white/5">

@@ -1,12 +1,15 @@
+import { effectiveTimes } from "./clock";
 import { haversineKm } from "./geo";
 import { dateKey, wallMs } from "./time";
 import type { Journey, JourneyDay, JourneyPhoto, JourneyStats } from "./types";
 
 /** Chronological order; photos without a time go last, then by file name. */
 export function sortPhotos(photos: JourneyPhoto[]): JourneyPhoto[] {
+  // Offset-less camera times borrow a zone so they interleave with phone photos.
+  const times = effectiveTimes(photos);
   return [...photos].sort((a, b) => {
-    const ta = wallMs(a.capturedAt);
-    const tb = wallMs(b.capturedAt);
+    const ta = times.get(a.id)!.t;
+    const tb = times.get(b.id)!.t;
     const aNo = Number.isNaN(ta);
     const bNo = Number.isNaN(tb);
     if (aNo && bNo) return a.fileName.localeCompare(b.fileName);
@@ -35,7 +38,7 @@ export function groupByDay(photos: JourneyPhoto[]): JourneyDay[] {
 
 /** Photos that have a final location, in route order. */
 export function placedPhotos(photos: JourneyPhoto[]): JourneyPhoto[] {
-  return photos.filter((p) => p.location && p.capturedAt);
+  return photos.filter((p) => p.location && !p.timeIsFallback && Number.isFinite(wallMs(p.capturedAt)));
 }
 
 export function computeStats(photos: JourneyPhoto[], days: JourneyDay[]): JourneyStats {
@@ -46,14 +49,15 @@ export function computeStats(photos: JourneyPhoto[], days: JourneyDay[]): Journe
   for (let i = 0; i < route.length; i++) {
     const loc = route[i].location!;
     if (loc.altitude != null) maxAlt = Math.max(maxAlt ?? -Infinity, loc.altitude);
-    if (i === 0) continue;
+    if (i === 0 || !Number.isFinite(wallMs(route[i].capturedAt)) ||
+      !Number.isFinite(wallMs(route[i - 1].capturedAt))) continue;
     const prev = route[i - 1].location!;
     distanceKm += haversineKm(prev, loc);
     if (prev.altitude != null && loc.altitude != null && loc.altitude > prev.altitude) {
       gain += loc.altitude - prev.altitude;
     }
   }
-  const timed = photos.filter((p) => p.capturedAt);
+  const timed = photos.filter((p) => Number.isFinite(wallMs(p.capturedAt)));
   return {
     distanceKm,
     elevationGainM: Math.round(gain),

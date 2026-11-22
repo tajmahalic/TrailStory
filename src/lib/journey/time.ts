@@ -1,7 +1,7 @@
 /**
- * Timestamps are stored as local wall-clock strings ("YYYY-MM-DDTHH:mm:ss").
- * We parse them as if UTC purely to get comparable numbers; we never
- * display them through a timezone conversion.
+ * Capture times retain EXIF offsets when available. Unknown-zone wall times
+ * are compared as nominal UTC, without applying the viewer's timezone or DST.
+ * Display and day grouping preserve the original capture-local date and time.
  */
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -13,14 +13,24 @@ export function toWallClock(d: Date): string {
   )}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
+/** Whether a timestamp identifies an instant rather than an unknown camera wall time. */
+export function hasTimeOffset(s?: string): boolean {
+  return !!s && /(Z|[+-]\d{2}:\d{2})$/.test(s) && Number.isFinite(wallMs(s));
+}
+
 /** Milliseconds for ordering / differences. NaN if missing. */
 export function wallMs(s?: string): number {
   if (!s) return NaN;
-  return Date.parse(s.length === 19 ? `${s}Z` : s);
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})?$/);
+  if (!m) return NaN;
+  const local = `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}`;
+  const nominal = new Date(`${local}Z`);
+  if (!Number.isFinite(nominal.getTime()) || nominal.toISOString().slice(0, 19) !== local) return NaN;
+  return Date.parse(m[8] ? s : `${s}Z`);
 }
 
 export function dateKey(s?: string): string {
-  return s ? s.slice(0, 10) : "unknown";
+  return Number.isFinite(wallMs(s)) ? s!.slice(0, 10) : "unknown";
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

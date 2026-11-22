@@ -2,7 +2,7 @@
  * Pure helpers that turn a journey into GeoJSON for the map renderer.
  * Kept free of map-library imports so they can be tested/reused anywhere.
  */
-import { bearing, lerpPoint } from "../journey/geo";
+import { bearing, lerpPoint, longitudeDelta } from "../journey/geo";
 import type { GeoPoint, Journey, JourneyPhoto } from "../journey/types";
 import { placedPhotos } from "../journey/build";
 
@@ -10,6 +10,12 @@ export interface RouteStop {
   photo: JourneyPhoto;
   point: GeoPoint;
   inferred: boolean;
+}
+
+export function photoStops(journey: Journey): RouteStop[] {
+  return journey.photos.filter((photo) => photo.location).map((photo) => ({
+    photo, point: photo.location!, inferred: photo.locationSource !== "gps",
+  }));
 }
 
 export function routeStops(journey: Journey): RouteStop[] {
@@ -43,7 +49,7 @@ export function routeGeoJSON(
     features.push({
       type: "Feature",
       properties: { inferred: a.inferred || b.inferred },
-      geometry: { type: "LineString", coordinates: [coord(a.point), coord(end)] },
+      geometry: { type: "LineString", coordinates: [coord(a.point), [a.point.lng + longitudeDelta(a.point.lng, end.lng), end.lat]] },
     });
   }
   return { type: "FeatureCollection", features };

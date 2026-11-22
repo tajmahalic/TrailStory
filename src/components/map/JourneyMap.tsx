@@ -13,10 +13,10 @@
 import "maplibre-gl/dist/maplibre-gl.css";
 import type { GeoJSONSource, Map as MapLibreMap, Marker } from "maplibre-gl";
 import { useEffect, useRef, useState } from "react";
-import { boundsOf } from "@/lib/journey/geo";
+import { boundsOf, longitudeDelta } from "@/lib/journey/geo";
 import type { Journey } from "@/lib/journey/types";
 import { getBasemap, VIEW_CAMERA, type BasemapId, type ViewMode } from "@/lib/map/basemaps";
-import { pointAtProgress, routeGeoJSON, routeStops, type RouteStop } from "@/lib/map/route";
+import { pointAtProgress, photoStops, routeGeoJSON, routeStops, type RouteStop } from "@/lib/map/route";
 import { activeStopIndex, type PlaybackStore } from "@/lib/playback/store";
 
 const TERRAIN_TILES = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
@@ -56,6 +56,8 @@ export default function JourneyMap({
   const mapRef = useRef<MapLibreMap | null>(null);
   const markersRef = useRef<Map<string, { marker: Marker; el: HTMLElement }>>(new Map());
   const stopsRef = useRef<RouteStop[]>([]);
+  const journeyRef = useRef(journey);
+  journeyRef.current = journey;
   const onSelectRef = useRef(onSelect);
   const paddingRef = useRef(padding);
   const onUnavailableRef = useRef(onUnavailable);
@@ -116,7 +118,7 @@ export default function JourneyMap({
       map.on("touchstart", () => (userInteracting = true));
       map.on("dragstart", () => playback.pause());
       const spin = () => {
-        if (!stopsRef.current.length && !userInteracting && map.getZoom() < 3) {
+        if (!journeyRef.current && !userInteracting && map.getZoom() < 3) {
           const c = map.getCenter();
           map.setCenter([c.lng + 0.035, c.lat]);
         }
@@ -189,7 +191,7 @@ export default function JourneyMap({
       markersRef.current.forEach(({ marker }) => marker.remove());
       markersRef.current.clear();
 
-      const stops = journey ? routeStops(journey) : [];
+      const stops = journey ? photoStops(journey) : [];
       stops.forEach((stop, i) => {
         const el = document.createElement("button");
         el.type = "button";
@@ -238,18 +240,18 @@ export default function JourneyMap({
     const map = mapRef.current;
     markersRef.current.forEach(({ el }, id) => el.classList.toggle("ts-marker--selected", id === selectedId));
     if (!map || !ready || !selectedId || playback.getSnapshot().playing) return;
-    const stop = stopsRef.current.find((s) => s.photo.id === selectedId);
-    if (!stop) return;
+    const point = journey?.photos.find((p) => p.id === selectedId)?.location;
+    if (!point) return;
     const cam = VIEW_CAMERA[viewRef.current];
     map.flyTo({
-      center: [stop.point.lng, stop.point.lat],
+      center: [point.lng, point.lat],
       zoom: Math.max(map.getZoom(), 13),
       pitch: cam.focusPitch,
       padding: fitPadding(map, paddingRef.current),
       duration: 2200,
       essential: true,
     });
-  }, [selectedId, ready, playback]);
+  }, [selectedId, ready, playback, journey]);
 
   /* ---------------- playback: route reveal + follow camera ---------------- */
   useEffect(() => {
@@ -258,21 +260,35 @@ export default function JourneyMap({
     let lastActive = -1;
     let heading = map.getBearing();
     let wasPlaying = false;
+    let lastProgress = NaN;
+    let lastPlaying: boolean | undefined;
+    let lastStops: RouteStop[] | undefined;
+    let indices = new Map<string, number>();
 
     const apply = () => {
       const { progress, playing, total } = playback.getSnapshot();
       const stops = stopsRef.current;
       if (!stops.length || total !== stops.length) return;
-      (map.getSource("route-progress") as GeoJSONSource | undefined)?.setData(routeGeoJSON(stops, progress));
+      if (stops !== lastStops) {
+        indices = new Map(stops.map((s, i) => [s.photo.id, i]));
+        lastStops = stops;
+        lastProgress = NaN;
+        lastActive = -1;
+      }
+      if (progress !== lastProgress) {
+        const source = map.getSource("route-progress") as GeoJSONSource | undefined;
+        if (source) { source.setData(routeGeoJSON(stops, progress)); lastProgress = progress; }
+      }
 
       const active = activeStopIndex(progress);
-      if (active !== lastActive) {
+      if (active !== lastActive || playing !== lastPlaying) {
         markersRef.current.forEach(({ el }, id) => {
-          const idx = stops.findIndex((s) => s.photo.id === id);
+          const idx = indices.get(id) ?? -1;
           el.classList.toggle("ts-marker--future", playing && idx > active);
           el.classList.toggle("ts-marker--active", playing && idx === active);
         });
         lastActive = active;
+        lastPlaying = playing;
       }
 
       if (playing) {
@@ -285,12 +301,12 @@ export default function JourneyMap({
         const c = map.getCenter();
         const k = wasPlaying ? 0.09 : 0.03;
         map.jumpTo({
-          center: [c.lng + (at.point.lng - c.lng) * k, c.lat + (at.point.lat - c.lat) * k],
+          center: [c.lng + longitudeDelta(c.lng, at.point.lng) * k, c.lat + (at.point.lat - c.lat) * k],
           zoom: map.getZoom() + ((flat ? 12 : 12.6) - map.getZoom()) * 0.05,
           pitch: map.getPitch() + (cam.followPitch - map.getPitch()) * 0.05,
           bearing: heading,
         });
-        wasPlaying = Math.abs(at.point.lng - c.lng) < 0.05 && Math.abs(at.point.lat - c.lat) < 0.05;
+        wasPlaying = Math.abs(longitudeDelta(c.lng, at.point.lng)) < 0.05 && Math.abs(at.point.lat - c.lat) < 0.05;
       } else if (lastActive >= 0) {
         markersRef.current.forEach(({ el }) => el.classList.remove("ts-marker--future", "ts-marker--active"));
         wasPlaying = false;
