@@ -53,6 +53,8 @@ export function readGps(tags: ExifRecord): GeoPoint | undefined {
   if (lat == null || lng == null) return undefined;
   if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return undefined;
   let altitude = num(tags.GPSAltitude);
+  // Exactly 0,0 with no altitude is a "no fix" placeholder written by some apps and editors.
+  if (lat === 0 && lng === 0 && !altitude) return undefined;
   if (altitude != null && Number(ArrayBuffer.isView(tags.GPSAltitudeRef) ? (tags.GPSAltitudeRef as Uint8Array)[0] : tags.GPSAltitudeRef) === 1) altitude = -altitude;
   return { lat, lng, altitude };
 }

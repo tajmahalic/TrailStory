@@ -185,7 +185,7 @@ export default function TrailStoryApp() {
         }
         playback.pause();
         setProgress({ done: 0, total: usable.length });
-        const { photos, failed, warnings } = await extractPhotos(files, setProgress, 1, options);
+        const { photos, failed, warnings } = await extractPhotos(files, setProgress, 2, options);
         setProgress(undefined);
         if (!photos.length) {
           setNotice("Couldn’t read any photos from that batch.");
@@ -211,7 +211,7 @@ export default function TrailStoryApp() {
         if (failed.length) parts.push(`skipped ${failed.length} unsupported/unreadable`);
         if (warnings.length) parts.push(`${warnings.length} metadata files skipped`);
         const unknownZones = photos.filter((p) => !p.timeIsFallback && p.capturedAt && !hasTimeOffset(p.capturedAt)).length;
-        if (unknownZones) parts.push(`${unknownZones} without a timezone; use Photo batches to align clocks`);
+        if (unknownZones) parts.push(`${unknownZones} without a timezone (matched to nearby photos; set a UTC offset in Photo batches to be exact)`);
         parts.push(`${built.stats.geotagged} recorded · ${built.stats.inferred} estimated · ${built.stats.unplaced} unplaced`);
         if (!gps && !base?.photos.some((p) => p.gps)) parts.push("no GPS found, so nothing can be placed yet");
         setNotice(parts.join(" · "));

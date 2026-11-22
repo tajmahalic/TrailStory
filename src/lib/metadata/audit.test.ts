@@ -16,9 +16,12 @@ describe("metadata regressions", () => {
     expect(readCaptureTime({ DateTimeOriginal: "2025-11-02T01:30:00-06:00" })).toBe("2025-11-02T01:30:00-06:00");
     expect(readCaptureTime({ DateTimeOriginal: "2025:02:30 00:00:00", CreateDate: "2025:03:01 00:00:00" })).toBe("2025-03-01T00:00:00");
   });
-  it("accepts Null Island and preserves below-sea-level elevation", () => {
+  it("accepts Null Island with an altitude, rejects the 0,0 placeholder, and preserves below-sea-level elevation", () => {
     expect(readGps({ latitude: 0, longitude: 0, GPSAltitude: 20, GPSAltitudeRef: 1 })).toEqual({ lat: 0, lng: 0, altitude: -20 });
     expect(readGps({ latitude: NaN, longitude: 0 })).toBeUndefined();
+    // A bare 0,0 with no altitude is a "no fix" placeholder, not a location.
+    expect(readGps({ latitude: 0, longitude: 0 })).toBeUndefined();
+    expect(readGps({ latitude: 0, longitude: 0, GPSAltitude: 0 })).toBeUndefined();
   });
   it("keeps input order when parallel extraction completes in reverse order", async () => {
     let release!: (value: object) => void;

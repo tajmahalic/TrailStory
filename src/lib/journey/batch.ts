@@ -2,10 +2,11 @@
 import { inferLocations } from "../inference";
 import { applyImportOptions, type ImportOptions } from "../metadata/sources";
 import { buildJourney } from "./build";
+import { localizeUtcTimes } from "./clock";
 import type { Journey, JourneyPhoto } from "./types";
 
 function rebuild(photos: JourneyPhoto[], title: string, previous?: Journey): Journey {
-  const built = buildJourney(inferLocations(photos), { id: previous?.id, title });
+  const built = buildJourney(inferLocations(localizeUtcTimes(photos)), { id: previous?.id, title });
   return previous ? { ...built, createdAt: previous.createdAt, subtitle: previous.subtitle } : built;
 }
 

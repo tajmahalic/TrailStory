@@ -32,11 +32,18 @@ describe("completed batches", () => {
     const canon = applyImportOptions(photo("canon", "2026-11-20T13:45:44"), { source: "canon" }, "canon-batch");
     const anchor = photo("phone", "2026-11-20T13:45:44-03:00", { lat: -51, lng: -73 });
     const first = completePhotoBatch([canon, anchor], "Trip");
-    expect(first.photos.find((p) => p.id === "canon")?.locationSource).toBe("none");
+    // Without an offset the Canon borrows the phone's zone, at reduced confidence.
+    const assumed = first.photos.find((p) => p.id === "canon")!;
+    expect(assumed.locationSource).toBe("nearest");
+    expect(assumed.inference?.confidence).toBe("low");
+    expect(assumed.inference?.note).toMatch(/Assumes the camera clock/);
     infer.mockClear();
     const next = adjustPhotoBatch(first, "canon-batch", { source: "canon", utcOffset: "-03:00" });
     expect(infer).toHaveBeenCalledTimes(1);
-    expect(next.photos.find((p) => p.id === "canon")?.locationSource).toBe("nearest");
+    const explicit = next.photos.find((p) => p.id === "canon")!;
+    expect(explicit.locationSource).toBe("nearest");
+    expect(explicit.inference?.confidence).toBe("medium");
+    expect(explicit.inference?.note).not.toMatch(/Assumes/);
     expect(next.photos.find((p) => p.id === "phone")?.gps).toEqual(anchor.gps);
   });
   it("never uses an inferred photo as an anchor for another batch", () => {
@@ -55,12 +62,40 @@ describe("completed batches", () => {
     expect(j.stats.geotagged).toBe(1);
     expect(j.stats.unplaced).toBe(0);
   });
-  it("does not compare unknown-zone cameras or trust file modification times", () => {
+  it("compares unknown-zone cameras as local wall clocks, flagged, and never trusts file dates", () => {
     const anchor = applyImportOptions(photo("a", "2026-11-20T12:00:00", { lat: 1, lng: 1 }), { source: "iphone" }, "a");
     const target = applyImportOptions(photo("b", "2026-11-20T12:00:00"), { source: "canon" }, "b");
-    const fallback = { ...photo("file", "2026-11-20T12:00:00Z", { lat: 2, lng: 2 }), timeIsFallback: true };
-    const j = completePhotoBatch([anchor, target, fallback, photo("no-anchor", "2026-11-20T12:01:00Z")], "Trip");
-    expect(j.photos.find((p) => p.id === "b")?.locationSource).toBe("none");
+    const fallback = { ...photo("file", "2026-11-21T12:00:00Z", { lat: 2, lng: 2 }), timeIsFallback: true };
+    const j = completePhotoBatch([anchor, target, fallback, photo("no-anchor", "2026-11-21T12:01:00Z")], "Trip");
+    const b = j.photos.find((p) => p.id === "b")!;
+    expect(b.locationSource).toBe("nearest");
+    expect(b.inference?.note).toMatch(/Assumes the camera clock/);
     expect(j.photos.find((p) => p.id === "no-anchor")?.locationSource).toBe("none");
+  });
+  it("places a no-offset Canon between offset-bearing iPhone photos, in one import or two", () => {
+    const iph = (id: string, t: string, lat: number) =>
+      ({ ...photo(id, t, { lat, lng: -73 }), camera: { make: "Apple", model: "iPhone" } });
+    const canon = { ...photo("canon", "2025-01-12T10:30:00"), camera: { make: "Canon", model: "5D" } };
+    for (const batches of [["x", "x"], ["phone", "cam"]]) {
+      const [pb, cb] = batches;
+      const j = completePhotoBatch([
+        applyImportOptions(iph("i1", "2025-01-12T10:00:00-03:00", -51), { source: "iphone" }, pb),
+        applyImportOptions(canon, { source: "canon" }, cb),
+        applyImportOptions(iph("i2", "2025-01-12T11:00:00-03:00", -52), { source: "iphone" }, pb),
+      ], "Trip");
+      const c = j.photos.find((p) => p.id === "canon")!;
+      expect(c.locationSource).toBe("interpolated");
+      expect(c.location?.lat).toBeCloseTo(-51.5, 6);
+      // ...and sorts between them rather than 3 hours early.
+      expect(j.photos.map((p) => p.id)).toEqual(["i1", "canon", "i2"]);
+    }
+  });
+  it("shows UTC-only sidecar times in the trip's zone without moving the instant", () => {
+    const anchor = photo("phone", "2025-01-12T21:00:00-03:00", { lat: -51, lng: -73 });
+    const side = { ...photo("side", "2025-01-13T01:30:00.000Z"), captureTimeSource: "google-sidecar" as const };
+    const j = completePhotoBatch([anchor, side], "Trip");
+    const s = j.photos.find((p) => p.id === "side")!;
+    expect(s.capturedAt).toBe("2025-01-12T22:30:00-03:00");
+    expect(j.days.map((d) => d.date)).toEqual(["2025-01-12"]);
   });
 });

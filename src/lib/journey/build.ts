@@ -1,12 +1,15 @@
+import { effectiveTimes } from "./clock";
 import { haversineKm } from "./geo";
 import { dateKey, wallMs } from "./time";
 import type { Journey, JourneyDay, JourneyPhoto, JourneyStats } from "./types";
 
 /** Chronological order; photos without a time go last, then by file name. */
 export function sortPhotos(photos: JourneyPhoto[]): JourneyPhoto[] {
+  // Offset-less camera times borrow a zone so they interleave with phone photos.
+  const times = effectiveTimes(photos);
   return [...photos].sort((a, b) => {
-    const ta = wallMs(a.capturedAt);
-    const tb = wallMs(b.capturedAt);
+    const ta = times.get(a.id)!.t;
+    const tb = times.get(b.id)!.t;
     const aNo = Number.isNaN(ta);
     const bNo = Number.isNaN(tb);
     if (aNo && bNo) return a.fileName.localeCompare(b.fileName);
