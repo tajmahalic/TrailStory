@@ -3,7 +3,6 @@
 import { useEffect, useMemo } from "react";
 import { formatDateTime, hasTimeOffset } from "@/lib/journey/time";
 import type { Journey, JourneyPhoto } from "@/lib/journey/types";
-import { sourceLabel } from "@/lib/metadata/sources";
 import { LocationBadge } from "./LocationBadge";
 import { cameraName, FILE_LABEL, formatAltitude, formatCoords, formatExposure } from "./ui/format";
 import { CameraIcon, ChevronLeft, ChevronRight, ClockIcon, CloseIcon, MountainIcon, PinIcon } from "./ui/Icons";
@@ -112,7 +111,6 @@ export default function PhotoDrawer({ journey, photo, onClose, onSelect }: Props
         )}
 
         <dl className="grid grid-cols-1 gap-3 text-[13px]">
-          <Row icon={<CameraIcon />} label="Imported from">{sourceLabel(photo.importSource)}</Row>
           <Row icon={<ClockIcon />} label="Captured">
             {formatDateTime(photo.capturedAt)}
             {photo.timeIsFallback && <span className="ml-1 text-white/40">(from file date; not used for inference)</span>}

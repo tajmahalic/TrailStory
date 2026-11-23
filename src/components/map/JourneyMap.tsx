@@ -2,9 +2,10 @@
 
 /**
  * Map renderer: MapLibre GL with switchable basemaps and two view modes —
- * "3d" (globe + terrain + tilted camera) and "flat" (2D Mercator, top-down).
- * Draws photo markers, the chronological route (solid for GPS, dashed where
- * inferred) and the playback camera. Journey → GeoJSON logic lives in
+ * "3d" (globe + terrain + tilted camera) and "flat" (a light 2D Mercator map:
+ * no elevation tiles, no tilt, short camera moves). Draws photo markers,
+ * overnight camps, per-day distances, the chronological route (solid for GPS,
+ * dashed where inferred) and the playback camera. Journey → GeoJSON logic lives in
  * lib/map/route.ts; basemap definitions in lib/map/basemaps.ts.
  *
  * Fully keyless: OpenFreeMap / EOX basemaps, elevation from the public AWS
@@ -13,9 +14,11 @@
 import "maplibre-gl/dist/maplibre-gl.css";
 import type { GeoJSONSource, Map as MapLibreMap, Marker } from "maplibre-gl";
 import { useEffect, useRef, useState } from "react";
+import { dayLegs, detectCamps } from "@/lib/journey/camps";
 import { boundsOf, longitudeDelta } from "@/lib/journey/geo";
 import type { Journey } from "@/lib/journey/types";
 import { getBasemap, VIEW_CAMERA, type BasemapId, type ViewMode } from "@/lib/map/basemaps";
+import { lookupCampName } from "@/lib/map/places";
 import { pointAtProgress, photoStops, routeGeoJSON, routeStops, type RouteStop } from "@/lib/map/route";
 import { activeStopIndex, type PlaybackStore } from "@/lib/playback/store";
 
@@ -55,6 +58,8 @@ export default function JourneyMap({
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const markersRef = useRef<Map<string, { marker: Marker; el: HTMLElement }>>(new Map());
+  /** Camp pins and distance labels (not photos). */
+  const overlaysRef = useRef<Marker[]>([]);
   const stopsRef = useRef<RouteStop[]>([]);
   const journeyRef = useRef(journey);
   journeyRef.current = journey;
@@ -80,6 +85,7 @@ export default function JourneyMap({
     let spinRaf = 0;
     let userInteracting = false;
     const markers = markersRef.current;
+    const overlays = overlaysRef.current;
 
     (async () => {
       const maplibregl = (await import("maplibre-gl")).default;
@@ -134,6 +140,8 @@ export default function JourneyMap({
       cancelAnimationFrame(spinRaf);
       markers.forEach(({ marker }) => marker.remove());
       markers.clear();
+      overlays.forEach((m) => m.remove());
+      overlays.length = 0;
       mapRef.current?.remove();
       mapRef.current = null;
     };
@@ -154,7 +162,7 @@ export default function JourneyMap({
     const map = mapRef.current;
     if (!map || !ready) return;
     try {
-      applyView(map, view);
+      applyView(map, view, basemapRef.current);
     } catch {
       // A basemap swap is mid-load; its style.load handler applies viewRef.current.
     }
@@ -163,7 +171,7 @@ export default function JourneyMap({
       return;
     }
     const cam = VIEW_CAMERA[view];
-    map.easeTo({ pitch: cam.overviewPitch, bearing: view === "flat" ? 0 : cam.bearing, duration: 1200 });
+    map.easeTo({ pitch: cam.overviewPitch, bearing: view === "flat" ? 0 : cam.bearing, duration: view === "flat" ? 500 : 1200 });
   }, [view, ready]);
 
   /* ---------------- journey → route data (also after style reloads) ---------------- */
@@ -190,6 +198,40 @@ export default function JourneyMap({
       if (disposed) return;
       markersRef.current.forEach(({ marker }) => marker.remove());
       markersRef.current.clear();
+      overlaysRef.current.forEach((m) => m.remove());
+      overlaysRef.current = [];
+
+      if (journey) {
+        for (const leg of dayLegs(journey)) {
+          const el = document.createElement("div");
+          el.className = "ts-leg";
+          el.textContent = `Day ${leg.day} · ${leg.km < 10 ? leg.km.toFixed(1) : Math.round(leg.km)} km${leg.gainM >= 10 ? ` · ↑${leg.gainM} m` : ""}`;
+          overlaysRef.current.push(
+            new maplibregl.Marker({ element: el, anchor: "center" }).setLngLat([leg.mid.lng, leg.mid.lat]).addTo(map),
+          );
+        }
+        for (const camp of detectCamps(journey)) {
+          const el = document.createElement("div");
+          el.className = "ts-camp";
+          el.innerHTML = '<span class="ts-camp__icon" aria-hidden="true">⛺</span><span class="ts-camp__name"></span>';
+          const label = el.querySelector<HTMLElement>(".ts-camp__name")!;
+          const setName = (name?: string) => {
+            label.textContent = name ?? `Night ${camp.night}`;
+            el.title = `Night ${camp.night}${name ? ` · ${name}` : ""}`;
+          };
+          setName(camp.name);
+          if (!camp.name && !journey.isSample) {
+            void lookupCampName(camp.point).then((name) => {
+              if (!disposed && name) setName(name);
+            });
+          }
+          overlaysRef.current.push(
+            new maplibregl.Marker({ element: el, anchor: "bottom", offset: [0, -24] })
+              .setLngLat([camp.point.lng, camp.point.lat])
+              .addTo(map),
+          );
+        }
+      }
 
       const stops = journey ? photoStops(journey) : [];
       stops.forEach((stop, i) => {
@@ -248,7 +290,7 @@ export default function JourneyMap({
       zoom: Math.max(map.getZoom(), 13),
       pitch: cam.focusPitch,
       padding: fitPadding(map, paddingRef.current),
-      duration: 2200,
+      duration: viewRef.current === "flat" ? 900 : 2200,
       essential: true,
     });
   }, [selectedId, ready, playback, journey]);
@@ -328,30 +370,8 @@ export default function JourneyMap({
 /* Style + view helpers                                                 */
 /* ------------------------------------------------------------------ */
 
-/** Add our terrain, hillshade and route layers to a freshly loaded style. */
+/** Add our route layers (and relief, in 3D) to a freshly loaded style. */
 function setupStyle(map: MapLibreMap, basemapId: BasemapId, view: ViewMode) {
-  const bm = getBasemap(basemapId);
-  const dem = { type: "raster-dem" as const, tiles: [TERRAIN_TILES], encoding: "terrarium" as const, tileSize: 256, maxzoom: 15 };
-  // Separate DEM sources for terrain and hillshade (recommended by MapLibre).
-  if (!map.getSource("terrain-dem")) map.addSource("terrain-dem", dem);
-  if (bm.hillshade && bm.shade && !map.getSource("hillshade-dem")) {
-    map.addSource("hillshade-dem", dem);
-    map.addLayer(
-      {
-        id: "hillshade",
-        type: "hillshade",
-        source: "hillshade-dem",
-        paint: {
-          "hillshade-exaggeration": bm.shade.exaggeration,
-          "hillshade-shadow-color": bm.shade.shadow,
-          "hillshade-highlight-color": bm.shade.highlight,
-          "hillshade-accent-color": bm.shade.accent,
-        },
-      },
-      firstSymbolLayer(map),
-    );
-  }
-
   const light = basemapId === "light" || basemapId === "outdoors";
   map.addSource("route-full", { type: "geojson", data: EMPTY });
   map.addSource("route-progress", { type: "geojson", data: EMPTY });
@@ -386,14 +406,50 @@ function setupStyle(map: MapLibreMap, basemapId: BasemapId, view: ViewMode) {
     paint: { "line-color": light ? "#7c4dff" : "#c4a7ff", "line-width": 3.2, "line-dasharray": [1.2, 1.6] },
   });
 
-  applyView(map, view);
+  applyView(map, view, basemapId);
+}
+
+/**
+ * Elevation tiles for terrain + hillshade. Only loaded in 3D: the 2D map skips
+ * them entirely, which is most of what makes it faster.
+ */
+function setRelief(map: MapLibreMap, basemapId: BasemapId, on: boolean) {
+  const bm = getBasemap(basemapId);
+  if (!on) {
+    map.setTerrain(null);
+    if (map.getLayer("hillshade")) map.removeLayer("hillshade");
+    if (map.getSource("hillshade-dem")) map.removeSource("hillshade-dem");
+    if (map.getSource("terrain-dem")) map.removeSource("terrain-dem");
+    return;
+  }
+  const dem = { type: "raster-dem" as const, tiles: [TERRAIN_TILES], encoding: "terrarium" as const, tileSize: 256, maxzoom: 15 };
+  // Separate DEM sources for terrain and hillshade (recommended by MapLibre).
+  if (!map.getSource("terrain-dem")) map.addSource("terrain-dem", dem);
+  if (bm.hillshade && bm.shade && !map.getSource("hillshade-dem")) {
+    map.addSource("hillshade-dem", dem);
+    map.addLayer(
+      {
+        id: "hillshade",
+        type: "hillshade",
+        source: "hillshade-dem",
+        paint: {
+          "hillshade-exaggeration": bm.shade.exaggeration,
+          "hillshade-shadow-color": bm.shade.shadow,
+          "hillshade-highlight-color": bm.shade.highlight,
+          "hillshade-accent-color": bm.shade.accent,
+        },
+      },
+      firstSymbolLayer(map),
+    );
+  }
+  map.setTerrain({ source: "terrain-dem", exaggeration: 1.45 });
 }
 
 /** Toggle projection, terrain, sky and rotate/pitch gestures for a view mode. */
-function applyView(map: MapLibreMap, view: ViewMode) {
+function applyView(map: MapLibreMap, view: ViewMode, basemapId: BasemapId) {
+  setRelief(map, basemapId, view === "3d");
   if (view === "3d") {
     map.setProjection({ type: "globe" });
-    if (map.getSource("terrain-dem")) map.setTerrain({ source: "terrain-dem", exaggeration: 1.45 });
     map.setSky({
       "sky-color": "#0b1230",
       "horizon-color": "#26336b",
@@ -408,7 +464,6 @@ function applyView(map: MapLibreMap, view: ViewMode) {
     map.touchZoomRotate.enableRotation();
     map.touchPitch.enable();
   } else {
-    map.setTerrain(null);
     map.setProjection({ type: "mercator" });
     map.dragRotate.disable();
     map.touchZoomRotate.disableRotation();
@@ -451,7 +506,7 @@ function flyToBounds(map: MapLibreMap, b: [number, number, number, number], p: P
     zoom: fit?.zoom ?? 9,
     bearing: cam.bearing,
     pitch: cam.overviewPitch,
-    duration: 4200,
+    duration: view === "flat" ? 1600 : 4200,
     essential: true,
   });
 }

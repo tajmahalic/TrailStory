@@ -16,6 +16,6 @@ export function completePhotoBatch(photos: JourneyPhoto[], title: string, previo
 
 export function adjustPhotoBatch(journey: Journey, batchId: string, options: ImportOptions): Journey {
   const photos = journey.photos.map((p) => p.importBatchId === batchId
-    ? applyImportOptions(p, { ...options, source: p.importSource ?? "mixed" }, batchId) : p);
+    ? applyImportOptions(p, { ...options, source: p.importSource }, batchId) : p);
   return rebuild(photos, journey.title, journey);
 }

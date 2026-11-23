@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Journey } from "@/lib/journey/types";
-import { sourceLabel, validateImportOptions, type ImportOptions } from "@/lib/metadata/sources";
+import { cameraLabel, validateImportOptions, type ImportOptions } from "@/lib/metadata/sources";
 import BatchTimeFields from "./BatchTimeFields";
 
 interface Props {
@@ -35,7 +35,7 @@ export default function BatchSettingsDialog({ journey, onApply, onClose }: Props
       <form className="space-y-4" onSubmit={async (e) => {
         e.preventDefault();
         try {
-          const options: ImportOptions = { source: first?.importSource ?? "mixed", utcOffset: utcOffset.trim() || undefined, clockCorrectionMinutes: Number(correction) };
+          const options: ImportOptions = { utcOffset: utcOffset.trim() || undefined, clockCorrectionMinutes: Number(correction) };
           validateImportOptions(options);
           setBusy(true); setError(undefined);
           await onApply(batchId, options);
@@ -49,7 +49,7 @@ export default function BatchSettingsDialog({ journey, onApply, onClose }: Props
             const p = groups.get(e.target.value)?.[0];
             setUtcOffset(p?.batchUtcOffset ?? p?.assumedUtcOffset ?? ""); setCorrection(String(p?.clockCorrectionMinutes ?? 0)); setError(undefined);
           }} className="mt-1 w-full rounded-lg border border-white/15 bg-[#1b2030] px-3 py-2 text-white">
-            {[...groups].map(([id, photos], i) => <option key={id} value={id}>{i + 1}. {sourceLabel(photos[0].importSource)} · {photos.length} photo{photos.length === 1 ? "" : "s"} · {photos[0].fileName}</option>)}
+            {[...groups].map(([id, photos], i) => <option key={id} value={id}>{i + 1}. {cameraLabel(photos)} · {photos.length} photo{photos.length === 1 ? "" : "s"} · {photos[0].fileName}</option>)}
           </select>
         </label>
         <fieldset disabled={busy}><BatchTimeFields utcOffset={utcOffset} correction={correction} onOffset={setUtcOffset} onCorrection={setCorrection} /></fieldset>

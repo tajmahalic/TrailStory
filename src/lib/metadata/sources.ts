@@ -13,8 +13,32 @@ export const IMPORT_SOURCES: { id: ImportSource; label: string; help: string }[]
 export const sourceLabel = (source?: ImportSource) =>
   IMPORT_SOURCES.find((s) => s.id === source)?.label ?? "Photo files";
 
+/** Where a photo came from, worked out from the file itself. */
+export function detectSource(photo: JourneyPhoto): ImportSource {
+  if (photo.captureTimeSource === "google-sidecar" || photo.gpsMetadataSource === "google-sidecar") return "google-photos";
+  const make = photo.camera.make?.toLowerCase() ?? "";
+  if (make.includes("apple")) return "iphone";
+  if (make.includes("canon")) return "canon";
+  return "mixed";
+}
+
+/** "iPhone 15 Pro + Canon EOS R6" style summary of the cameras in a batch. */
+export function cameraLabel(photos: JourneyPhoto[]): string {
+  const names = new Map<string, number>();
+  for (const p of photos) {
+    const { make = "", model = "" } = p.camera;
+    const name = (model.toLowerCase().startsWith(make.toLowerCase().split(" ")[0]) || /^iphone|^pixel|^galaxy/i.test(model)
+      ? model : `${make} ${model}`).trim();
+    if (name) names.set(name, (names.get(name) ?? 0) + 1);
+  }
+  const top = [...names].sort((a, b) => b[1] - a[1]).map(([n]) => n);
+  if (!top.length) return photos.some((p) => detectSource(p) === "google-photos") ? "Google Photos" : "Photos";
+  return top.length > 2 ? `${top.slice(0, 2).join(" + ")} + ${top.length - 2} more` : top.join(" + ");
+}
+
 export interface ImportOptions {
-  source: ImportSource;
+  /** Detected per photo when omitted (the normal case). */
+  source?: ImportSource;
   /** Applied only to capture times that have no timezone. Never inferred from the viewer's zone. */
   utcOffset?: string;
   /** Minutes added to capture times to correct a camera clock, not file modification dates. */
@@ -29,7 +53,7 @@ export function isValidUtcOffset(offset: string): boolean {
 }
 
 export function validateImportOptions(options: ImportOptions): void {
-  if (!IMPORT_SOURCES.some((s) => s.id === options.source)) throw new Error("Choose a photo source.");
+  if (options.source && !IMPORT_SOURCES.some((s) => s.id === options.source)) throw new Error("Choose a photo source.");
   if (options.utcOffset && !isValidUtcOffset(options.utcOffset)) {
     throw new Error("Enter a UTC offset such as -03:00 or +05:30 (up to ±14:00).");
   }
@@ -59,7 +83,7 @@ export function applyImportOptions(photo: JourneyPhoto, options: ImportOptions, 
   }
   return {
     ...photo,
-    importSource: options.source,
+    importSource: options.source ?? detectSource(photo),
     importBatchId: batchId,
     capturedAt,
     originalCapturedAt,

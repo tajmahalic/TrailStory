@@ -108,4 +108,6 @@ export interface Journey {
   days: JourneyDay[];
   stats: JourneyStats;
   isSample?: boolean;
+  /** Camp names by evening date (YYYY-MM-DD), when known. */
+  campNames?: Record<string, string>;
 }

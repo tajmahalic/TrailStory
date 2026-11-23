@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
-import { haversineKm } from "@/lib/journey/geo";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { dayLegs, detectCamps } from "@/lib/journey/camps";
+import { lookupCampName } from "@/lib/map/places";
 import { formatDate, formatTime } from "@/lib/journey/time";
 import type { Journey, JourneyPhoto } from "@/lib/journey/types";
 import { formatKm } from "./ui/format";
@@ -16,17 +17,30 @@ export default function Timeline({ journey, selectedId, onSelect }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const byId = useMemo(() => new Map(journey.photos.map((p) => [p.id, p])), [journey]);
 
-  const days = useMemo(
-    () =>
-      journey.days.map((d) => {
-        const photos = d.photoIds.map((id) => byId.get(id)!).filter(Boolean);
-        const placed = photos.filter((p) => p.location);
-        let km = 0;
-        for (let i = 1; i < placed.length; i++) km += haversineKm(placed[i - 1].location!, placed[i].location!);
-        return { ...d, photos, km };
-      }),
-    [journey, byId],
-  );
+  const camps = useMemo(() => detectCamps(journey), [journey]);
+  const [found, setFound] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let live = true;
+    setFound({});
+    if (journey.isSample) return;
+    for (const c of camps) {
+      if (c.name) continue;
+      void lookupCampName(c.point).then((name) => {
+        if (live && name) setFound((f) => ({ ...f, [c.date]: name }));
+      });
+    }
+    return () => { live = false; };
+  }, [journey, camps]);
+
+  const days = useMemo(() => {
+    const legs = new Map(dayLegs(journey).map((l) => [l.day, l]));
+    const campBy = new Map(camps.map((c) => [c.night, c]));
+    return journey.days.map((d) => {
+      const photos = d.photoIds.map((id) => byId.get(id)!).filter(Boolean);
+      const camp = campBy.get(d.index);
+      return { ...d, photos, km: legs.get(d.index)?.km ?? 0, gainM: legs.get(d.index)?.gainM ?? 0, camp: camp && (camp.name ?? found[camp.date] ?? `Night ${camp.night} camp`) };
+    });
+  }, [journey, byId, camps, found]);
 
   useEffect(() => {
     if (!selectedId) return;
@@ -49,7 +63,7 @@ export default function Timeline({ journey, selectedId, onSelect }: Props) {
             </div>
             <div className="text-right text-[11px] text-white/45">
               {day.photos.length} photo{day.photos.length === 1 ? "" : "s"}
-              {day.km > 0.05 && <div className="text-gps-soft/80">{formatKm(day.km)}</div>}
+              {day.km > 0.05 && <div className="text-gps-soft/80">{formatKm(day.km)}{day.gainM >= 10 && ` · ↑${day.gainM} m`}</div>}
             </div>
           </header>
           <ol className="relative ml-[27px] border-l border-white/10">
@@ -57,6 +71,12 @@ export default function Timeline({ journey, selectedId, onSelect }: Props) {
               <TimelineItem key={p.id} photo={p} selected={p.id === selectedId} onSelect={onSelect} />
             ))}
           </ol>
+          {day.camp && (
+            <div className="mb-2 ml-1 flex items-center gap-2 rounded-lg bg-[#6fd3a3]/10 px-2.5 py-1.5 text-[12px] text-[#bdf0d6]">
+              <span aria-hidden="true">⛺</span>
+              <span className="truncate">{day.camp}</span>
+            </div>
+          )}
         </section>
       ))}
     </div>

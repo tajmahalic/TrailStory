@@ -51,7 +51,7 @@ export default function MapStyleControl({ basemap, view, onBasemap, onView }: Pr
             {(
               [
                 { id: "3d", label: "3D globe", icon: <GlobeIcon width={16} height={16} /> },
-                { id: "flat", label: "Flat", icon: <MapFlatIcon width={16} height={16} /> },
+                { id: "flat", label: "2D map", icon: <MapFlatIcon width={16} height={16} /> },
               ] as const
             ).map((v) => (
               <button
@@ -95,7 +95,7 @@ export default function MapStyleControl({ basemap, view, onBasemap, onView }: Pr
             })}
           </div>
           <p className="mt-3 text-[10.5px] leading-snug text-white/35">
-            {view === "3d" ? "Drag with two fingers or right-click to tilt and rotate." : "Top-down 2D map. Terrain and tilt are off."}
+            {view === "3d" ? "Drag with two fingers or right-click to tilt and rotate." : "Fast top-down map: no terrain or tilt, quicker to load."}
           </p>
         </div>
       )}

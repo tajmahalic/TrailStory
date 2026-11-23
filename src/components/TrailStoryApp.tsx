@@ -206,7 +206,7 @@ export default function TrailStoryApp() {
         await openJourney(built);
 
         const gps = photos.filter((p) => p.gps).length;
-        const parts = [`Added ${photos.length} photo${photos.length === 1 ? "" : "s"} (${gps} with recorded locations)`];
+        const parts = [`✓ Added ${photos.length} photo${photos.length === 1 ? "" : "s"} to “${built.title}” (${gps} with recorded locations)`];
         if (!persisted) parts.push("NOT SAVED: browser storage is full or unavailable; this journey will be lost on reload");
         if (failed.length) parts.push(`skipped ${failed.length} unsupported/unreadable`);
         if (warnings.length) parts.push(`${warnings.length} metadata files skipped`);
@@ -473,11 +473,11 @@ export default function TrailStoryApp() {
       )}
 
       {notice && (
-        <div role="status" className="absolute left-1/2 top-4 z-50 -translate-x-1/2 animate-fade-up">
+        <div role="status" className="absolute inset-x-3 top-4 z-50 flex justify-center animate-fade-up">
           <button
             type="button"
             onClick={() => setNotice(undefined)}
-            className="glass rounded-full px-4 py-2 text-[13px] text-white/85"
+            className="glass glass-menu max-w-xl rounded-2xl px-4 py-2.5 text-left text-[13px] leading-snug text-white/85"
           >
             {notice}
           </button>

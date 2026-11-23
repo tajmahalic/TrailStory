@@ -86,6 +86,11 @@ export const VIEW_CAMERA: Record<ViewMode, { overviewPitch: number; focusPitch: 
   flat: { overviewPitch: 0, focusPitch: 0, followPitch: 0, bearing: 0 },
 };
 
+/** Phones start on the lighter 2D map; the choice is remembered after that. */
+function defaultView(): ViewMode {
+  return typeof window !== "undefined" && window.matchMedia?.("(max-width: 767px)").matches ? "flat" : DEFAULT_VIEW;
+}
+
 /* Remember the viewer's choice in this browser (best-effort). */
 const KEY = "trailstory:map";
 export function loadMapPrefs(): { basemap: BasemapId; view: ViewMode } {
@@ -93,7 +98,7 @@ export function loadMapPrefs(): { basemap: BasemapId; view: ViewMode } {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? "{}");
     return {
       basemap: BASEMAPS.some((b) => b.id === raw.basemap) ? raw.basemap : DEFAULT_BASEMAP,
-      view: raw.view === "flat" || raw.view === "3d" ? raw.view : DEFAULT_VIEW,
+      view: raw.view === "flat" || raw.view === "3d" ? raw.view : defaultView(),
     };
   } catch {
     return { basemap: DEFAULT_BASEMAP, view: DEFAULT_VIEW };

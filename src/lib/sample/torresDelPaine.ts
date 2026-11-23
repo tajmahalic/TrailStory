@@ -115,11 +115,16 @@ export function getSampleJourney(): Journey {
     } satisfies JourneyPhoto;
   });
 
-  cached = buildJourney(inferLocations(photos), {
-    id: "sample-torres-del-paine",
-    title: "Torres del Paine · O Circuit",
-    subtitle: "Patagonia, Chile · 8 days counter-clockwise",
-    isSample: true,
-  });
+  const camps = ["Campamento Serón", "Refugio Dickson", "Campamento Los Perros", "Campamento Paso",
+    "Refugio Paine Grande", "Refugio Los Cuernos", "Refugio Chileno"];
+  cached = {
+    ...buildJourney(inferLocations(photos), {
+      id: "sample-torres-del-paine",
+      title: "Torres del Paine · O Circuit",
+      subtitle: "Patagonia, Chile · 8 days counter-clockwise",
+      isSample: true,
+    }),
+    campNames: Object.fromEntries(camps.map((name, i) => [dateFor(i + 1, "12:00").slice(0, 10), name])),
+  };
   return cached;
 }

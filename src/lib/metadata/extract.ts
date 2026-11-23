@@ -209,7 +209,7 @@ export async function extractPhotos(
   files: File[],
   onProgress?: (p: ExtractProgress) => void,
   concurrency = 1,
-  options: ImportOptions = { source: "mixed" },
+  options: ImportOptions = {},
 ): Promise<{ photos: JourneyPhoto[]; failed: string[]; warnings: string[] }> {
   validateImportOptions(options);
   const batchId = `batch-${globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${(counter++).toString(36)}`}`;

@@ -123,6 +123,45 @@ body {
 .ts-map[data-zoom="far"] .ts-marker--inferred {
   background: var(--inferred);
 }
+/* Overnight camps and per-day distances */
+.ts-camp {
+  z-index: 900;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px 3px 5px;
+  border-radius: 999px;
+  background: rgba(14, 40, 30, 0.92);
+  border: 1.5px solid #6fd3a3;
+  color: #e6fff2;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}
+.ts-camp__icon {
+  font-size: 13px;
+  line-height: 1;
+}
+.ts-leg {
+  z-index: 800;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(10, 12, 20, 0.82);
+  border: 1px solid rgba(255, 210, 138, 0.55);
+  color: #ffd28a;
+  font: 600 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.ts-map[data-zoom="far"] .ts-leg,
+.ts-map[data-zoom="far"] .ts-camp__name {
+  display: none;
+}
+.ts-map[data-zoom="far"] .ts-camp {
+  padding: 3px;
+}
 .ts-map[data-zoom="far"] .ts-marker img,
 .ts-map[data-zoom="far"] .ts-marker__badge {
   display: none;
