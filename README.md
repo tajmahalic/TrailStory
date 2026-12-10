@@ -157,3 +157,7 @@ a reliable capture time; they are excluded from chronological route playback.
 Sources and original timestamps survive local saves. Imports are capped at
 10,000 files; directory drops are capped at 20 nested levels. Original files are
 not modified, and the app does not upload them to a server.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
